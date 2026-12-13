@@ -3,7 +3,7 @@ services:
     name: policydiff-api
     runtime: node
     plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm db:generate && pnpm --filter @policydiff/api build
+    buildCommand: pnpm install --frozen-lockfile && pnpm db:generate && pnpm --filter @policydiff/api build
     startCommand: pnpm --filter @policydiff/api start
     healthCheckPath: /health/live
     buildFilter:

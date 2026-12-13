@@ -15,7 +15,7 @@ Use Node `>=22.0.0 <25` (Render target `24.24.0`) and pnpm (`10.34.10` via Corep
 ## Deployment
 
 - **Backend (Render)**: Node Web Service from repository root (configured in `render.yaml`).
-  - Build: `corepack enable && pnpm install --frozen-lockfile && pnpm db:generate && pnpm --filter @policydiff/api build`
+  - Build: `pnpm install --frozen-lockfile && pnpm db:generate && pnpm --filter @policydiff/api build`
   - Start: `pnpm --filter @policydiff/api start`
   - Health check: `/health/live` (`/health/ready` checks PostgreSQL and Upstash Redis)
   - Set `WEB_ORIGIN` to the exact Vercel origin (no trailing slash) and run `pnpm db:migrate` before launch.
