@@ -1,5 +1,4 @@
 import { createClient } from "@supabase/supabase-js";
-import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import type { Env } from "../config/env.js";
@@ -30,8 +29,8 @@ export function sanitizePdfFilename(rawName: string): string {
 export function isStorageConfigured(env: Env): boolean {
   return Boolean(
     env.SUPABASE_URL &&
-      env.SUPABASE_SERVICE_ROLE_KEY &&
-      env.SUPABASE_STORAGE_BUCKET,
+    env.SUPABASE_SERVICE_ROLE_KEY &&
+    env.SUPABASE_STORAGE_BUCKET,
   );
 }
 
@@ -45,13 +44,27 @@ export function storageAdapter(env: Env) {
   }
 
   const bucketName = env.SUPABASE_STORAGE_BUCKET!;
-  const client = createClient(env.SUPABASE_URL!, env.SUPABASE_SERVICE_ROLE_KEY!, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const client = createClient(
+    env.SUPABASE_URL!,
+    env.SUPABASE_SERVICE_ROLE_KEY!,
+    {
+      auth: { persistSession: false, autoRefreshToken: false },
+    },
+  );
   const bucket = client.storage.from(bucketName);
 
-  function scopedKey(workspaceId: string, objectId: string) {
-    return `${uuidSchema.parse(workspaceId)}/${uuidSchema.parse(objectId)}`;
+  function scopedKey(workspaceId: string, objectKey: string) {
+    const parts = objectKey.split("/");
+    if (
+      parts.shift() !== uuidSchema.parse(workspaceId) ||
+      !parts.length ||
+      parts.some(
+        (part) => !part || part === "." || part === ".." || part.includes("\\"),
+      )
+    ) {
+      throw new Error("INVALID_STORAGE_KEY");
+    }
+    return objectKey;
   }
 
   function unwrap<T>(result: { data: T; error: { message?: string } | null }) {
@@ -67,8 +80,6 @@ export function storageAdapter(env: Env) {
 
   // Every caller must pass a server-authorized workspace ID from the session.
   return {
-    newObjectId: () => randomUUID(),
-
     async assertPrivate() {
       const data = unwrap(await client.storage.getBucket(bucketName));
       if (!data || data.public) {
@@ -80,41 +91,37 @@ export function storageAdapter(env: Env) {
       }
     },
 
-    async uploadPdf(workspaceId: string, originalName: string, bytes: Buffer) {
-      const safeWorkspaceId = uuidSchema.parse(workspaceId);
-      const safeName = sanitizePdfFilename(originalName);
-      const objectKey = `${safeWorkspaceId}/${randomUUID()}_${safeName}`;
-      unwrap(
-        await bucket.upload(objectKey, bytes, {
-          contentType: "application/pdf",
-          upsert: false,
-        }),
-      );
-      return { objectKey, safeName };
-    },
-
-    async removeObject(objectKey: string) {
-      unwrap(await bucket.remove([objectKey]));
-    },
-
-    async signedUpload(workspaceId: string, objectId: string) {
+    async signedUpload(workspaceId: string, objectKey: string) {
       return unwrap(
-        await bucket.createSignedUploadUrl(scopedKey(workspaceId, objectId), {
+        await bucket.createSignedUploadUrl(scopedKey(workspaceId, objectKey), {
           upsert: false,
         }),
       );
     },
 
-    async retrieve(workspaceId: string, objectId: string) {
-      return unwrap(await bucket.download(scopedKey(workspaceId, objectId)));
+    async signedRead(workspaceId: string, objectKey: string) {
+      return unwrap(
+        await bucket.createSignedUrl(
+          scopedKey(workspaceId, objectKey),
+          env.PDF_READ_URL_TTL_SECONDS,
+        ),
+      );
     },
 
-    async metadata(workspaceId: string, objectId: string) {
-      return unwrap(await bucket.info(scopedKey(workspaceId, objectId)));
+    async metadata(workspaceId: string, objectKey: string) {
+      const result = await bucket.info(scopedKey(workspaceId, objectKey));
+      if (
+        result.error &&
+        (("status" in result.error && result.error.status === 404) ||
+          ("statusCode" in result.error &&
+            String(result.error.statusCode) === "404"))
+      )
+        return null;
+      return unwrap(result);
     },
 
-    async remove(workspaceId: string, objectId: string) {
-      return unwrap(await bucket.remove([scopedKey(workspaceId, objectId)]));
+    async remove(workspaceId: string, objectKey: string) {
+      return unwrap(await bucket.remove([scopedKey(workspaceId, objectKey)]));
     },
   };
 }

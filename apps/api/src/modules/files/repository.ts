@@ -1,35 +1,26 @@
-import type { SourceDocumentSummary } from "@policydiff/contracts";
+﻿import type { SourceDocumentSummary } from "@policydiff/contracts";
 import type { Database } from "@policydiff/database";
 
-export interface CreateSourceDocumentInput {
-  workspaceId: string;
-  objectKey: string;
-  originalName: string;
-  mimeType: string;
-  sizeBytes: number;
-  sha256: string;
-}
+const summaryFields = {
+  id: true,
+  originalName: true,
+  mimeType: true,
+  sizeBytes: true,
+  createdAt: true,
+  status: true,
+  pageCount: true,
+  duplicateOfId: true,
+} as const;
 
-export interface StoredDocumentRecord extends SourceDocumentSummary {
-  objectKey: string;
-}
-
-export interface FilesRepository {
-  listByWorkspace(workspaceId: string): Promise<SourceDocumentSummary[]>;
-  create(input: CreateSourceDocumentInput): Promise<SourceDocumentSummary>;
-  findByIdInWorkspace(
-    id: string,
-    workspaceId: string,
-  ): Promise<StoredDocumentRecord | null>;
-  deleteByIdInWorkspace(id: string, workspaceId: string): Promise<boolean>;
-}
-
-function toSummary(row: {
+export function toSummary(row: {
   id: string;
   originalName: string;
   mimeType: string;
   sizeBytes: number;
   createdAt: Date;
+  status: string;
+  pageCount: number | null;
+  duplicateOfId: string | null;
 }): SourceDocumentSummary {
   return {
     id: row.id,
@@ -37,65 +28,29 @@ function toSummary(row: {
     mimeType: row.mimeType,
     sizeBytes: row.sizeBytes,
     createdAt: row.createdAt.toISOString(),
+    status: row.status,
+    pageCount: row.pageCount,
+    duplicateOfId: row.duplicateOfId,
   };
 }
 
-export function filesRepository(db: Database): FilesRepository {
+export function filesRepository(db: Database) {
   return {
-    async listByWorkspace(workspaceId) {
+    async list(workspaceId: string, skip: number) {
       const rows = await db.sourceDocument.findMany({
         where: { workspaceId },
-        orderBy: { createdAt: "desc" },
-        take: 100,
-        select: {
-          id: true,
-          originalName: true,
-          mimeType: true,
-          sizeBytes: true,
-          createdAt: true,
-        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip,
+        take: 25,
+        select: summaryFields,
       });
       return rows.map(toSummary);
     },
-
-    async create(input) {
-      const row = await db.sourceDocument.create({
-        data: input,
-        select: {
-          id: true,
-          originalName: true,
-          mimeType: true,
-          sizeBytes: true,
-          createdAt: true,
-        },
+    find(id: string, workspaceId: string) {
+      return db.sourceDocument.findUnique({
+        where: { id_workspaceId: { id, workspaceId } },
+        include: { upload: true },
       });
-      return toSummary(row);
-    },
-
-    async findByIdInWorkspace(id, workspaceId) {
-      const row = await db.sourceDocument.findFirst({
-        where: { id, workspaceId },
-        select: {
-          id: true,
-          objectKey: true,
-          originalName: true,
-          mimeType: true,
-          sizeBytes: true,
-          createdAt: true,
-        },
-      });
-      if (!row) return null;
-      return {
-        ...toSummary(row),
-        objectKey: row.objectKey,
-      };
-    },
-
-    async deleteByIdInWorkspace(id, workspaceId) {
-      const result = await db.sourceDocument.deleteMany({
-        where: { id, workspaceId },
-      });
-      return result.count > 0;
     },
   };
 }

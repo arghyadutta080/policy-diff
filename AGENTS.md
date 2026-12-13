@@ -1,15 +1,14 @@
 # PolicyDiff 2.0
 
-Read docs/product/context.md, docs/milestones/01-plan.md and relevant docs/adr files before changes.
+Read docs/product/context.md, docs/milestones/02-plan.md and relevant docs/adr files before changes.
 Build a B2C personal policy intelligence platform answering: what changed, why it matters, who is affected, how much, and what next.
 
 ## Stable modules
 M01 Identity/onboarding; M02 PDF upload/extraction; M03 segmentation/ingestion; M04 vault/single-policy intelligence; M05 matching/version management; M06 semantic/five-question analysis; M07 source evidence/highlighting; M08 reviewed Policy-as-Code; M09 deterministic impact; M10 what-if; M11 safeguards/regression; M12 cross-policy conflicts; M13 source-scoped assistant; M14 reports/exports; M15 jobs/activity/notifications/privacy.
 
 ## Scope and boundaries
-Milestone 1 ONLY: infrastructure, Google authentication, one private workspace, empty vault, UI, tests and documentation. No PDF ingestion, segmentation, comparison, impact or chat. Never start Milestone 2 without owner authorization. No enterprise, DOCX, monitoring or HRMS.
-Use pnpm; Next App Router/React/Tailwind/shadcn/Lucide/Zustand/TanStack Query; Express REST; Prisma/PostgreSQL/Supabase/pgvector; Redis/BullMQ; Gemini/LangChain/LangSmith; Zod/Nodemailer/Pino; Vitest/Supertest/Playwright.
-apps/web is browser-facing; apps/api owns auth/domain/infrastructure and independently runnable workers. packages/contracts contains browser-safe schemas; packages/database is server-only; packages/config holds genuinely shared tooling. Cross-app tests live in tests. Never import database or server secrets into web.
+The owner accepted Milestone 1 and authorized Milestone 2 (M02/M04/M07/M15). Build PDF upload, private preview, deterministic extraction and recoverable jobs. Milestone 3 starts AI segmentation only after owner authorization. Comparison, embeddings, chat, OCR, DOCX, LangSmith and email are deferred.
+Use the existing pnpm workspace, Next.js, Express, Prisma, Supabase, BullMQ over Redis TCP, PDF.js, Zod and Pino. Preserve Gemini/LangChain for future features. Preserve Google auth and workspace isolation. API and worker ship together to Render and have independent runtime modes. Web ships to Vercel. Keep server code and secrets outside the browser bundle.
 
 ## Invariants
 - Verify Google audience, issuer, expiry, subject and verified email. Identify by subject, never auto-link by email.
@@ -24,4 +23,4 @@ apps/web is browser-facing; apps/api owns auth/domain/infrastructure and indepen
 ## Engineering and completion
 Use strict TypeScript, feature modules, explicit interfaces at external boundaries, centralized Zod/error handling, accessible truthful UI. Prefer focused implementations over speculative abstractions.
 Keep architecture, environment/deployment guidance, acceptance report and docs/codex-evidence current as work occurs. Record actual commands/results/commit references; distinguish Passed, Failed, Blocked, Not executed, Out of scope. Never fabricate model settings, screenshots, tests or private reasoning.
-Before declaring completion run: pnpm install --frozen-lockfile; pnpm db:generate; pnpm lint; pnpm typecheck; pnpm test; pnpm test:integration; pnpm test:e2e; pnpm build; pnpm infra:smoke; pnpm audit. Record credentials/infrastructure blockers without calling skips passes. Completion requires migrated DB, live infrastructure verification, working auth/workspace isolation and all applicable checks passing. Stop after Milestone 1 report; no remote push without permission.
+Run pnpm install --frozen-lockfile, pnpm db:generate, pnpm lint, pnpm typecheck and pnpm build. Inspect migration status and obtain owner authorization before remote schema changes. Functional acceptance is manual and owner-led. Do not add automated test frameworks, browser automation, smoke runners, or test workflows. Record actual results and stop at the Milestone 2 handoff. No remote push without permission.

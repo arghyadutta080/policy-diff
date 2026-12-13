@@ -5,17 +5,19 @@ export { Prisma };
 
 /**
  * Create a PostgreSQL-backed Prisma client configured for Supabase Supavisor/direct pools.
- * Note: avoid Postgres startup parameters such as `statement_timeout` because Supavisor
- * transaction mode (`pgbouncer=true`) rejects them on connect; use `query_timeout` instead.
+ * - Avoid startup parameters like `statement_timeout` (rejected by Supavisor transaction mode).
+ * - Enable TCP keepAlive and recycle idle connections before pooler/NAT idle timeouts drop them.
  */
 export function createDatabase(url: string) {
   return new PrismaClient({
     adapter: new PrismaPg({
       connectionString: url,
-      max: 5,
-      connectionTimeoutMillis: 15000,
-      idleTimeoutMillis: 30000,
-      query_timeout: 15000,
+      max: 10,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
+      connectionTimeoutMillis: 20_000,
+      idleTimeoutMillis: 10_000,
+      query_timeout: 20_000,
     }),
   });
 }

@@ -25,7 +25,6 @@ model Workspace {
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
   owner       User             @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  jobs        SmokeJob[]
   documents   SourceDocument[]
 }
 
@@ -49,26 +48,102 @@ model SourceDocument {
   originalName String
   mimeType     String    @default("application/pdf")
   sizeBytes    Int
-  sha256       String
+  sha256       String?
   createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  status       String    @default("UPLOADED")
+  pageCount    Int?
+  duplicateOfId String?  @db.Uuid
+  upload       UploadSession?
+  extractions  DocumentExtraction[]
   workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, createdAt])
+  @@unique([id, workspaceId])
+  @@index([workspaceId, sha256, status])
+  @@index([status, updatedAt])
 }
 
-model SmokeJob {
-  id           String     @id @default(uuid()) @db.Uuid
-  workspaceId  String?    @db.Uuid
-  jobType      String     @default("infrastructure-smoke")
-  status       String     @default("queued")
-  attemptCount Int        @default(0)
-  result       Int?
-  errorCode    String?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  completedAt  DateTime?
-  workspace    Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+model UploadSession {
+  documentId String @id @db.Uuid
+  workspaceId String @db.Uuid
+  declaredSizeBytes Int
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  finalizedAt DateTime?
+  document SourceDocument @relation(fields: [documentId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  @@unique([documentId, workspaceId])
+  @@index([expiresAt])
+}
 
+model DocumentExtraction {
+  id String @id @default(uuid()) @db.Uuid
+  documentId String @db.Uuid
+  workspaceId String @db.Uuid
+  parserVersion String
+  sourceSha256 String?
+  status String @default("DRAFT")
+  qualityWarnings Json @default("[]")
+  outline Json @default("[]")
+  pageCount Int?
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  document SourceDocument @relation(fields: [documentId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  pages DocumentPage[]
+  job ProcessingJob?
+  @@unique([id, documentId, workspaceId])
+  @@index([documentId, status])
+}
+
+model DocumentPage {
+  id String @id @default(uuid()) @db.Uuid
+  extractionId String @db.Uuid
+  pageNumber Int
+  width Float
+  height Float
+  rotation Int
+  crop Json
+  extractedText String
+  warnings Json
+  extraction DocumentExtraction @relation(fields: [extractionId], references: [id], onDelete: Cascade)
+  blocks DocumentTextBlock[]
+  @@unique([extractionId, pageNumber])
+}
+
+model DocumentTextBlock {
+  id String @id @default(uuid()) @db.Uuid
+  pageId String @db.Uuid
+  readingOrder Int
+  blockType String
+  originalText String
+  headingLevel Int?
+  items Json
+  page DocumentPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  @@unique([pageId, readingOrder])
+}
+
+model ProcessingJob {
+  id String @id @default(uuid()) @db.Uuid
+  extractionId String @unique @db.Uuid
+  documentId String @db.Uuid
+  workspaceId String @db.Uuid
+  status String @default("QUEUED")
+  stage String @default("QUEUE")
+  completedUnits Int @default(0)
+  totalUnits Int?
+  attemptCount Int @default(0)
+  maxAttempts Int
+  claim String? @db.Uuid
+  errorCode String?
+  errorMessage String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  startedAt DateTime?
+  completedAt DateTime?
+  cancellationRequestedAt DateTime?
+  extraction DocumentExtraction @relation(fields: [extractionId, documentId, workspaceId], references: [id, documentId, workspaceId], onDelete: Cascade)
+  @@unique([extractionId, documentId, workspaceId])
   @@index([workspaceId, createdAt])
-  @@index([status])
+  @@index([documentId, workspaceId, createdAt])
+  @@index([status, updatedAt])
 }

@@ -4,14 +4,23 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
+import { Activity, FolderLock, LayoutDashboard, Settings } from "lucide-react";
 import type { UserProfile } from "@policydiff/contracts";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "./store";
 import { Button } from "@/components/ui/button";
 
+const NAV_ITEMS = [
+  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+  { href: "/vault", label: "Policy vault", icon: FolderLock },
+  { href: "/activity", label: "Activity", icon: Activity },
+  { href: "/settings", label: "Settings", icon: Settings },
+] as const;
+
 export function ProtectedShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
+  const user = useAuth((s) => s.user);
 
   const query = useQuery({
     queryKey: ["session"],
@@ -37,7 +46,11 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
   if (query.isPending) {
     return (
       <main id="main">
-        <p role="status">Checking your session…</p>
+        <div className="card narrow">
+          <p role="status" className="mb-0">
+            Checking your session…
+          </p>
+        </div>
       </main>
     );
   }
@@ -45,7 +58,11 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
   if (isUnauthorized) {
     return (
       <main id="main">
-        <p role="status">Redirecting to sign in…</p>
+        <div className="card narrow">
+          <p role="status" className="mb-0">
+            Redirecting to sign in…
+          </p>
+        </div>
       </main>
     );
   }
@@ -61,21 +78,29 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
 
   return (
     <main id="main">
-      <nav className="shell-nav" aria-label="Workspace">
-        {[
-          ["/dashboard", "Overview"],
-          ["/vault", "Policy vault"],
-          ["/settings", "Settings"],
-        ].map(([href, label]) => (
-          <Link
-            key={href}
-            href={href}
-            aria-current={path === href ? "page" : undefined}
-          >
-            {label}
-          </Link>
-        ))}
-      </nav>
+      <div className="shell-nav justify-between">
+        <nav className="flex flex-wrap gap-1.5" aria-label="Workspace">
+          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+            const active =
+              path === href || (href === "/vault" && path.startsWith("/documents/"));
+            return (
+              <Link
+                key={href}
+                href={href}
+                aria-current={active ? "page" : undefined}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+        {user && (
+          <div className="text-xs text-slate-500">
+            Signed in as <span className="font-semibold text-slate-700">{user.name}</span>
+          </div>
+        )}
+      </div>
       {children}
     </main>
   );

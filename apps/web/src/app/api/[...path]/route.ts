@@ -8,23 +8,27 @@ const STATIC_ROUTES: Record<string, string[]> = {
   "auth/me": ["GET", "PATCH"],
   "auth/logout": ["POST"],
   "workspaces/me": ["GET"],
-  files: ["GET", "POST"],
+  files: ["GET"],
+  "files/uploads": ["POST"],
+  jobs: ["GET"],
 };
 
-const FILE_ITEM_ROUTE =
-  /^files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const fileItem = new RegExp(`^files/${uuid}$`, "i");
+const fileRead = new RegExp(`^files/${uuid}/(?:read-url|extraction|pages/(?:[1-9]|[1-9][0-9]|1[0-9]{2}|200))$`, "i");
+const fileAction = new RegExp(`^files/${uuid}/(?:finalize|process|retry|cancel)$`, "i");
+const jobItem = new RegExp(`^jobs/${uuid}$`, "i");
 
-const MAX_BODY_BYTES = 3 * 1024 * 1024;
+const MAX_BODY_BYTES = 32 * 1024;
 const UPSTREAM_TIMEOUT_MS = 45_000;
 
 function isRouteAllowed(route: string, method: string): boolean {
   if (STATIC_ROUTES[route]?.includes(method)) {
     return true;
   }
-  if (method === "DELETE" && FILE_ITEM_ROUTE.test(route)) {
-    return true;
-  }
-  return false;
+  if (method === "GET") return fileItem.test(route) || fileRead.test(route) || jobItem.test(route);
+  if (method === "DELETE") return fileItem.test(route);
+  return method === "POST" && fileAction.test(route);
 }
 
 async function proxy(

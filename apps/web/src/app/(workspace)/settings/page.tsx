@@ -85,9 +85,9 @@ export default function Settings() {
           maxLength={100}
         />
         <label>Email</label>
-        <p>{user?.email}</p>
+        <p className="mb-4 text-slate-800">{user?.email}</p>
         <label>Private workspace</label>
-        <p>
+        <p className="mb-5 text-slate-800">
           {workspace.isPending
             ? "Loading workspace…"
             : workspace.error

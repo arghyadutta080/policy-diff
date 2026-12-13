@@ -12,15 +12,15 @@ import { errorHandler } from "./middleware/error-handler.js";
 import type { AuthService } from "./modules/auth/service.js";
 import { authRoutes } from "./modules/auth/routes.js";
 import { workspaceRoutes } from "./modules/workspaces/routes.js";
-import { filesRepository } from "./modules/files/repository.js";
 import { filesService } from "./modules/files/service.js";
-import { filesRoutes } from "./modules/files/routes.js";
+import { filesRoutes, jobRoutes } from "./modules/files/routes.js";
 
 export function createApp(
   env: Env,
   db: Database,
   auth: AuthService,
   ready: () => Promise<void>,
+  dispatch: () => void,
 ) {
   const app = express();
   app.disable("x-powered-by");
@@ -55,7 +55,7 @@ export function createApp(
       allowedHeaders: ["Content-Type", "X-PolicyDiff-Request"],
     }),
   );
-  app.use(express.json({ limit: "3mb" }));
+  app.use(express.json({ limit: "32kb" }));
   app.use(cookieParser());
   app.use(csrfGuard(env));
 
@@ -73,10 +73,11 @@ export function createApp(
     }
   });
 
-  const filesSvc = filesService(auth.repo, filesRepository(db), env);
+  const filesSvc = filesService(auth.repo, db, env, dispatch);
   app.use("/api/auth", authRoutes(auth, env));
   app.use("/api/workspaces", workspaceRoutes(auth));
   app.use("/api/files", filesRoutes(auth, filesSvc));
+  app.use("/api/jobs", jobRoutes(auth, filesSvc));
 
   app.use((_req, _res, next) =>
     next(new HttpError(404, "NOT_FOUND", "Route not found.")),

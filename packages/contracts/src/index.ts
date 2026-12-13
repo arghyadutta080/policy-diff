@@ -8,12 +8,75 @@ export const profileUpdateSchema = z
   .object({ name: z.string().trim().min(1).max(100) })
   .strict();
 
-export const fileUploadSchema = z
+export const uploadRequestSchema = z
   .object({
-    name: z.string().trim().min(1).max(160),
-    content: z.string().min(1).max(2_800_000),
+    name: z
+      .string()
+      .trim()
+      .min(5)
+      .max(160)
+      .regex(/\.pdf$/i),
+    sizeBytes: z.number().int().positive().max(26_214_400),
+    mimeType: z.literal("application/pdf"),
   })
   .strict();
+
+export const documentIdSchema = z.uuid();
+export const pageNumberSchema = z.coerce.number().int().min(1).max(200);
+export const pageOffsetSchema = z.coerce.number().int().min(0).max(100_000);
+export type UploadAuthorization = {
+  id: string;
+  url: string;
+  expiresAt: string;
+};
+export const activeDocumentStatuses = [
+  "QUEUED",
+  "VALIDATING",
+  "EXTRACTING",
+  "FINALIZING",
+];
+export type Point = [number, number];
+export type SourceItem = {
+  id: number;
+  text: string;
+  start: number;
+  end: number;
+  quad: Point[] | null;
+  transform: number[];
+  font: string;
+  height: number;
+  eol: boolean;
+};
+export type SourceBlock = {
+  id: string;
+  readingOrder: number;
+  blockType: string;
+  originalText: string;
+  headingLevel: number | null;
+  items: SourceItem[];
+};
+export type OutlineItem = {
+  blockId: string;
+  pageNumber: number;
+  readingOrder: number;
+  title: string;
+  levelCandidate: number;
+};
+export type ProcessingSummary = {
+  id: string;
+  documentId: string;
+  status: string;
+  stage: string;
+  completedUnits: number;
+  totalUnits: number | null;
+  attemptCount: number;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  cancellationRequestedAt: string | null;
+};
 
 export const userSchema = z.object({
   id: z.string(),
@@ -36,6 +99,9 @@ export interface SourceDocumentSummary {
   mimeType: string;
   sizeBytes: number;
   createdAt: string;
+  status: string;
+  pageCount: number | null;
+  duplicateOfId: string | null;
 }
 
 export interface ApiErrorBody {

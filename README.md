@@ -1,24 +1,20 @@
-# PolicyDiff — local setup & deployment
+# PolicyDiff 2.0
 
-Current scope: Google sign-in, private workspace, and basic PDF upload/removal with PostgreSQL persistence (`SourceDocument`) and private Supabase Storage. No automated test files, background workers, LangSmith tracing, or email service are enabled yet.
+Google sign-in, a private policy vault, PDF upload, background text extraction and source preview are available in the Milestone 2 implementation.
 
-Use Node `>=22.0.0 <25` (Render target `24.24.0`) and pnpm (`10.34.10` via Corepack in CI/deploy). Credentials are stored in gitignored `apps/api/.env` and `apps/web/.env.local`.
+## Run locally
 
-## Local setup
+Use Node `>=22.0.0 <27` (Render target `24.24.0`) and pnpm `10.34.10`. Keep credentials in the ignored API and web environment files. See [environment and deployment](docs/architecture/environment.md).
 
-1. Fill `SUPABASE_SERVICE_ROLE_KEY` in `apps/api/.env`. Create a private bucket named `policydiff-private` in Supabase (allow `application/pdf`, max 2 MB).
-2. Confirm `DATABASE_URL` and `DIRECT_URL` in `apps/api/.env`.
-3. Register `http://localhost:3000` as an authorized JavaScript origin in Google Cloud Console.
-4. Run `pnpm install`, `pnpm db:generate`, `pnpm db:migrate`, then `pnpm dev`.
-5. Visit `http://localhost:3000/login`. Sign in with Google, reload, upload/remove a PDF in `/vault`, update your display name in `/settings`, then sign out.
+```sh
+pnpm install --frozen-lockfile
+pnpm db:generate
+pnpm db:status
+pnpm dev
+```
 
-## Deployment
+For a database with a pending migration, apply it with `pnpm db:migrate` after review and approval. The configured development database was migrated on 2026-12-14.
 
-- **Backend (Render)**: Node Web Service from repository root (configured in `render.yaml`).
-  - Build: `pnpm install --frozen-lockfile && pnpm db:generate && pnpm --filter @policydiff/api build`
-  - Start: `pnpm --filter @policydiff/api start`
-  - Health check: `/health/live` (`/health/ready` checks PostgreSQL and Upstash Redis)
-  - Set `WEB_ORIGIN` to the exact Vercel origin (no trailing slash) and run `pnpm db:migrate` before launch.
-- **Frontend (Vercel)**: Connect repository with Root Directory `apps/web` (Next.js preset, include workspace files outside root directory).
-  - Server env: `API_INTERNAL_URL` set to the Render HTTPS origin.
-  - Public env: `NEXT_PUBLIC_GOOGLE_CLIENT_ID` matching `GOOGLE_CLIENT_ID` on the API.
+Open http://localhost:3000/login. Sign in, go to the vault, and select a synthetic PDF. The Activity page shows the persisted processing outcome. The [manual checklist](docs/milestones/02-manual-acceptance.md) covers acceptance. The [completion record](docs/milestones/02-completion.md) tracks what was verified.
+
+To run the API and worker separately, build first and run `pnpm start:api` and `pnpm start:worker` in separate terminals. For the combined deployment, use `APP_MODE=combined` with `pnpm start:combined`.

@@ -1,178 +1,382 @@
 "use client";
 
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, Trash2, Upload } from "lucide-react";
-import type { SourceDocumentSummary } from "@policydiff/contracts";
+import {
+  AlertTriangle,
+  FileText,
+  Info,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import type {
+  SourceDocumentSummary,
+  UploadAuthorization,
+} from "@policydiff/contracts";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import {
+  StatusBadge,
+  formatDateTime,
+  formatFileSize,
+  isActive,
+} from "@/features/documents/status";
 
-const MAX_PDF_BYTES = 2 * 1024 * 1024;
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function readBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result ?? "");
-      const payload = result.split(",")[1];
-      if (!payload) {
-        reject(new Error("Could not read PDF file."));
-        return;
-      }
-      resolve(payload);
-    };
-    reader.onerror = () => reject(new Error("Could not read PDF file."));
-    reader.readAsDataURL(file);
-  });
-}
+const DISCARDABLE_STATES = new Set([
+  "UPLOAD_PENDING",
+  "UPLOAD_FAILED",
+  "VALIDATION_FAILED",
+]);
 
 export default function VaultPage() {
-  const [busy, setBusy] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState("");
+  const [busyDocId, setBusyDocId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [offset, setOffset] = useState(0);
 
   const files = useQuery({
-    queryKey: ["files"],
-    queryFn: () => api<{ files: SourceDocumentSummary[] }>("/files"),
+    queryKey: ["files", offset],
+    queryFn: () =>
+      api<{ files: SourceDocumentSummary[]; maxFileBytes: number }>(
+        `/files?offset=${offset}`,
+      ),
+    refetchInterval: (query) => {
+      if (query.state.error) return 15_000;
+      const hasWork = query.state.data?.files.some(
+        (file) => isActive(file.status) || file.status === "DELETION_PENDING",
+      );
+      return hasWork ? 4000 : false;
+    },
   });
 
-  async function handleUpload(event: ChangeEvent<HTMLInputElement>) {
+  // Warn user before reloading/closing tab while a browser-to-storage transfer is in flight.
+  useEffect(() => {
+    if (!busy) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [busy]);
+
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (!file) return;
+    event.target.value = "";
+    if (!file || !files.data) return;
 
     setError("");
     setMessage("");
 
-    if (!file.name.toLowerCase().endsWith(".pdf")) {
-      setError("Please choose a .pdf file.");
-      event.target.value = "";
+    if (
+      !file.name.toLowerCase().endsWith(".pdf") ||
+      file.size <= 0 ||
+      file.size > files.data.maxFileBytes
+    ) {
+      setError(
+        `Choose a non-empty .pdf file up to ${formatFileSize(files.data.maxFileBytes)}.`,
+      );
       return;
     }
 
-    if (file.size === 0 || file.size > MAX_PDF_BYTES) {
-      setError("Choose a non-empty PDF smaller than 2 MB.");
-      event.target.value = "";
-      return;
-    }
-
-    setBusy(true);
+    setBusy("Requesting private upload authorization");
     try {
-      const content = await readBase64(file);
-      await api<{ file: SourceDocumentSummary; message: string }>("/files", {
+      const signed = await api<UploadAuthorization>("/files/uploads", {
         method: "POST",
-        body: JSON.stringify({ name: file.name, content }),
+        body: JSON.stringify({
+          name: file.name,
+          sizeBytes: file.size,
+          mimeType: "application/pdf",
+        }),
       });
-      setMessage("PDF uploaded and saved to your private vault.");
-      await files.refetch();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed.");
-    } finally {
-      setBusy(false);
-      event.target.value = "";
-    }
-  }
 
-  async function handleDelete(id: string) {
-    setError("");
-    setMessage("");
-    setDeletingId(id);
-    try {
-      await api(`/files/${id}`, {
-        method: "DELETE",
+      setBusy("Uploading PDF directly to private storage");
+      const response = await fetch(signed.url, {
+        method: "PUT",
+        body: file,
+        credentials: "omit",
+        redirect: "error",
+        headers: { "Content-Type": "application/pdf", "x-upsert": "false" },
+        signal: AbortSignal.timeout(300_000),
+      });
+      if (!response.ok) {
+        throw new Error(
+          "Storage rejected the upload. Check the PDF or try selecting it again.",
+        );
+      }
+
+      setBusy("Verifying upload and queueing extraction");
+      await api(`/files/${signed.id}/finalize`, {
+        method: "POST",
         body: "{}",
       });
-      setMessage("PDF removed from your vault.");
-      await files.refetch();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not remove PDF.");
+      setOffset(0);
+      setMessage(
+        "PDF uploaded and queued. Extraction runs in the background—you can safely reload or leave this page.",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
-      setDeletingId(null);
+      setBusy("");
+      void files.refetch();
     }
   }
+
+  async function handleAction(
+    file: SourceDocumentSummary,
+    action: "process" | "finalize" | "retry",
+  ) {
+    setError("");
+    setMessage("");
+    setBusyDocId(file.id);
+    try {
+      await api(`/files/${file.id}/${action}`, { method: "POST", body: "{}" });
+      setMessage(
+        "Document queued. Background extraction persists across browser reloads.",
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not queue document.",
+      );
+    } finally {
+      setBusyDocId(null);
+      void files.refetch();
+    }
+  }
+
+  async function handleDiscard(file: SourceDocumentSummary) {
+    setError("");
+    setMessage("");
+    setBusyDocId(file.id);
+    try {
+      await api(`/files/${file.id}`, { method: "DELETE", body: "{}" });
+      setMessage(
+        "Document marked for removal. Storage and records purge automatically once any upload authorization expires.",
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not remove document.",
+      );
+    } finally {
+      setBusyDocId(null);
+      void files.refetch();
+    }
+  }
+
+  const hasActiveJobs =
+    files.data?.files.some((file) => isActive(file.status)) ?? false;
 
   return (
     <>
-      <span className="eyebrow">Personal policy vault</span>
-      <h1>Your policies, in one place.</h1>
+      <span className="eyebrow">Private document vault</span>
+      <h1>Policy vault</h1>
+      <p>
+        Upload original PDF policies directly to encrypted private storage,
+        track background extraction, and inspect source evidence.
+      </p>
 
-      <section className="card">
-        <div className="flex items-center gap-2 mb-3">
-          <Upload className="h-5 w-5 text-blue-700" aria-hidden="true" />
-          <h2 className="mb-0">Store a policy PDF</h2>
+      <section className="card mb-6">
+        <div className="flex items-center gap-2 mb-2">
+          <UploadCloud className="h-5 w-5 text-blue-700" aria-hidden="true" />
+          <h2 className="mb-0">Upload a policy PDF</h2>
         </div>
-        <label htmlFor="pdf">Upload a PDF (up to 2 MB)</label>
+        <label htmlFor="pdf">
+          Select PDF file
+          {files.data
+            ? ` (PDF only, up to ${(files.data.maxFileBytes / 1048576).toFixed(0)} MiB)`
+            : ""}
+        </label>
         <input
           id="pdf"
           type="file"
           accept=".pdf,application/pdf"
-          disabled={busy}
-          onChange={(e) => void handleUpload(e)}
+          disabled={!!busy || !files.data}
+          onChange={(event) => void upload(event)}
+          className="cursor-pointer file:mr-3 file:rounded-md file:border-0 file:bg-blue-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-blue-700 hover:file:bg-blue-100"
         />
-        {busy && <p role="status">Uploading…</p>}
+        <p className="text-xs text-slate-500">
+          Your original PDF is preserved unchanged. Once verified, background
+          extraction continues even if you reload or leave the page.
+        </p>
+
+        {busy && (
+          <div
+            role="status"
+            className="mt-3 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-semibold text-amber-950 mb-0.5">{busy}…</p>
+              <p className="text-xs text-amber-800 mb-0">
+                Keep this tab open until upload verification finishes. Reloading
+                or closing during binary transfer will interrupt the upload.
+              </p>
+            </div>
+          </div>
+        )}
+
         {message && (
-          <p role="status" className="text-blue-800 font-medium">
+          <p
+            role="status"
+            className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm font-medium text-blue-900 mb-0"
+          >
             {message}
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <p>
-          Files are stored privately in your workspace. Automated extraction and
-          policy comparison will arrive in future milestones.
-        </p>
       </section>
 
-      <section className="card mt-6">
-        <h2>Your stored PDFs</h2>
-        {files.isPending ? (
-          <p role="status">Loading files…</p>
-        ) : files.error ? (
+      {hasActiveJobs && (
+        <div className="notice mt-0 mb-6 flex items-start gap-2.5" role="status">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
+          <span>
+            Background extraction is saved in your account database. You can
+            safely reload or navigate away and check progress anytime from Vault
+            or Activity.
+          </span>
+        </div>
+      )}
+
+      <section className="card">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 className="mb-0">Your documents</h2>
+          <Link
+            href="/activity"
+            className="text-sm font-medium text-blue-700 hover:underline"
+          >
+            View processing history
+          </Link>
+        </div>
+
+        {files.isPending && <p role="status">Loading documents…</p>}
+        {files.error && (
           <div>
             <p role="alert">{files.error.message}</p>
-            <Button onClick={() => void files.refetch()}>Retry</Button>
+            <Button variant="outline" onClick={() => void files.refetch()}>
+              Retry
+            </Button>
           </div>
-        ) : files.data.files.length === 0 ? (
+        )}
+
+        {files.data && files.data.files.length === 0 && (
           <div className="empty">
             <FileText aria-hidden="true" />
-            <p>No PDFs uploaded yet. Add your first policy document above.</p>
+            <p className="mb-0">
+              No PDFs on this page yet. Upload your first policy above.
+            </p>
           </div>
-        ) : (
-          <ul className="divide-y divide-slate-200 mt-4">
-            {files.data.files.map((file) => (
+        )}
+
+        <ul className="divide-y divide-slate-200">
+          {files.data?.files.map((file) => {
+            const rowBusy = !!busy || busyDocId === file.id;
+            return (
               <li
                 key={file.id}
-                className="flex items-center justify-between gap-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-4 py-4"
               >
-                <div className="min-w-0">
-                  <p className="font-medium text-slate-900 truncate mb-0">
-                    {file.name}
-                  </p>
-                  <p className="text-xs text-slate-500 mb-0">
-                    {formatBytes(file.sizeBytes)} · Uploaded{" "}
-                    {new Date(file.createdAt).toLocaleString()}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2.5 mb-1">
+                    <Link
+                      className="font-semibold text-slate-900 hover:text-blue-700 hover:underline truncate"
+                      href={`/documents/${file.id}`}
+                    >
+                      {file.name}
+                    </Link>
+                    <StatusBadge status={file.status} />
+                  </div>
+                  <p className="mb-0 text-xs text-slate-500">
+                    {formatFileSize(file.sizeBytes)} · Uploaded{" "}
+                    {formatDateTime(file.createdAt)}
+                    {file.pageCount ? ` · ${file.pageCount} pages` : ""}
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={deletingId === file.id || busy}
-                  onClick={() => void handleDelete(file.id)}
-                  aria-label={`Delete ${file.name}`}
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  {deletingId === file.id ? "Removing…" : "Remove"}
-                </Button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {file.status === "UPLOADED" && (
+                    <Button
+                      size="sm"
+                      disabled={rowBusy}
+                      onClick={() => void handleAction(file, "process")}
+                    >
+                      Prepare document
+                    </Button>
+                  )}
+
+                  {file.status === "UPLOAD_PENDING" && (
+                    <Button
+                      size="sm"
+                      disabled={rowBusy}
+                      onClick={() => void handleAction(file, "finalize")}
+                    >
+                      Verify upload
+                    </Button>
+                  )}
+
+                  {(file.status === "EXTRACTION_FAILED" ||
+                    file.status === "CANCELLED") && (
+                    <Button
+                      size="sm"
+                      disabled={rowBusy}
+                      onClick={() => void handleAction(file, "retry")}
+                    >
+                      Retry
+                    </Button>
+                  )}
+
+                  {isActive(file.status) && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href={`/documents/${file.id}`}>View progress</Link>
+                    </Button>
+                  )}
+
+                  {["EXTRACTED", "NEEDS_REVIEW", "UNSUPPORTED_SCAN", "DUPLICATE"].includes(
+                    file.status,
+                  ) && (
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href={`/documents/${file.id}`}>Open document</Link>
+                    </Button>
+                  )}
+
+                  {DISCARDABLE_STATES.has(file.status) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={rowBusy}
+                      aria-label={`Discard ${file.name}`}
+                      onClick={() => void handleDiscard(file)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Discard
+                    </Button>
+                  )}
+                </div>
               </li>
-            ))}
-          </ul>
-        )}
+            );
+          })}
+        </ul>
+
+        <div className="mt-4 flex gap-2">
+          {offset > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setOffset(Math.max(0, offset - 25))}
+            >
+              Previous
+            </Button>
+          )}
+          {files.data?.files.length === 25 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setOffset(offset + 25)}
+            >
+              Next
+            </Button>
+          )}
+        </div>
       </section>
     </>
   );

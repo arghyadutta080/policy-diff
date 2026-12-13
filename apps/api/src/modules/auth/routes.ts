@@ -1,5 +1,5 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { googleCredentialSchema, profileUpdateSchema } from "@policydiff/contracts";
 import type { Env } from "../../config/env.js";
 import { HttpError } from "../../lib/http-error.js";

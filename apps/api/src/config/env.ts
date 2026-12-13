@@ -31,14 +31,27 @@ export const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32),
   GOOGLE_CLIENT_ID: z.string().min(1),
+  APP_MODE: z.enum(["combined", "api", "worker"]).default("combined"),
+  REDIS_URL: z.url({ protocol: /^rediss?$/ }).refine(value => {
+    const url = new URL(value);
+    return url.protocol === "rediss:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  }, "Use TLS for remote Redis"),
+  QUEUE_PREFIX: z.string().regex(/^[a-zA-Z0-9_-]+$/).default("policydiff-dev"),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(2).default(1),
+  JOB_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(3),
+  JOB_BACKOFF_MS: z.coerce.number().int().min(1000).max(60000).default(5000),
+  PDF_MAX_FILE_BYTES: z.coerce.number().int().min(1).max(26214400).default(26214400),
+  PDF_MAX_PAGES: z.coerce.number().int().min(1).max(200).default(200),
+  PDF_MAX_TEXT_ITEMS: z.coerce.number().int().min(1).max(300000).default(100000),
+  PDF_MAX_TEXT_CHARS: z.coerce.number().int().min(1).max(5000000).default(2000000),
+  PDF_EXTRACTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(180000).default(120000),
+  PDF_READ_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
   SESSION_TTL_SECONDS: z.coerce
     .number()
     .int()
     .min(60)
     .max(86400)
     .default(28800),
-  UPSTASH_REDIS_REST_URL: z.url(),
-  UPSTASH_REDIS_REST_TOKEN: z.string().min(1),
   GEMINI_API_KEY: optionalString,
   GEMINI_MODEL_SEGMENTATION: optionalString,
   GEMINI_MODEL_COMPARISON: optionalString,
