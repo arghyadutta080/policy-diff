@@ -1,0 +1,30 @@
+{
+    "name":  "policydiff",
+    "version":  "0.1.0",
+    "private":  true,
+    "packageManager":  "pnpm@10.34.10",
+    "engines":  {
+                    "node":  ">=22.0.0 <25"
+                },
+    "scripts":  {
+                    "dev":  "pnpm --parallel --filter @policydiff/web --filter @policydiff/api dev",
+                    "dev:web":  "pnpm --filter @policydiff/web dev",
+                    "dev:api":  "pnpm --filter @policydiff/api dev",
+                    "build":  "pnpm db:generate && pnpm --filter @policydiff/api build && pnpm --filter @policydiff/web build",
+                    "lint":  "eslint .",
+                    "typecheck":  "pnpm -r typecheck",
+                    "db:generate":  "pnpm --filter @policydiff/database generate",
+                    "db:migrate":  "pnpm --filter @policydiff/database migrate",
+                    "db:status":  "pnpm --filter @policydiff/database status"
+                },
+    "devDependencies":  {
+                            "@eslint/js":  "10.0.1",
+                            "@types/node":  "24.10.1",
+                            "dotenv":  "17.2.3",
+                            "eslint":  "10.17.0",
+                            "prettier":  "3.9.4",
+                            "tsx":  "4.23.16",
+                            "typescript":  "5.9.3",
+                            "typescript-eslint":  "8.75.0"
+                        }
+}

@@ -11,3 +11,4 @@ test-results/
 .tools/
 packages/database/generated/
 *.log
+.github/modernize/

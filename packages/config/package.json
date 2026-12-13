@@ -1,0 +1,8 @@
+{
+  "name": "@policydiff/config",
+  "version": "0.1.0",
+  "private": true,
+  "exports": {
+    "./typescript": "./tsconfig.json"
+  }
+}
