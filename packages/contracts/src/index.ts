@@ -1,4 +1,5 @@
 import { z } from "zod";
+export * from "./semantic";
 
 export const googleCredentialSchema = z
   .object({ credential: z.string().min(1).max(10000) })
@@ -63,6 +64,7 @@ export type OutlineItem = {
   levelCandidate: number;
 };
 export type ProcessingSummary = {
+  kind: string;
   id: string;
   documentId: string;
   status: string;
@@ -94,6 +96,8 @@ export interface Workspace {
 }
 
 export interface SourceDocumentSummary {
+  semanticStatus?: string | null;
+  reextracting?: boolean;
   id: string;
   name: string;
   mimeType: string;

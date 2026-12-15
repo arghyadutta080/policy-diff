@@ -99,6 +99,15 @@ export function filesRoutes(auth: AuthService, files: FilesService): Router {
     });
   }
 
+  router.post("/:id/reextract", mutationLimiter, async (req, res) => {
+    res.status(202).json({
+      job: await files.reextract(
+        res.locals.session.userId,
+        documentIdSchema.parse(req.params.id),
+      ),
+    });
+  });
+
   router.post("/:id/cancel", mutationLimiter, async (req, res) => {
     await files.cancel(
       res.locals.session.userId,

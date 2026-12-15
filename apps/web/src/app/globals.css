@@ -79,14 +79,32 @@
     margin-bottom: 6px;
   }
 
-  input {
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
     width: 100%;
     border: 1px solid #cbd5e1;
     border-radius: 8px;
     padding: 9px 12px;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
     background: white;
     font-size: 14px;
+    color: #0f172a;
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 16px;
+    height: 16px;
+    accent-color: #1d4ed8;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
   }
 
   footer {

@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,6 +11,8 @@ import {
   Eye,
   FileSearch,
   Info,
+  Layers,
+  RefreshCw,
   RotateCcw,
   Trash2,
   XCircle,
@@ -36,6 +38,7 @@ function DocumentWorkspace() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
 
   const initialPage = Math.max(1, Number(searchParams.get("page")) || 1);
   const initialPreview = searchParams.get("preview") === "1";
@@ -72,10 +75,24 @@ function DocumentWorkspace() {
     refetchInterval: (query) =>
       query.state.error
         ? false
-        : isActive(query.state.data?.file.status ?? "")
+        : isActive(query.state.data?.file.status ?? "") ||
+            ["QUEUED", "RUNNING"].includes(
+              query.state.data?.job?.status ?? "",
+            )
           ? 4000
           : false,
   });
+
+  const jobId = detail.data?.job?.id;
+  const jobStatus = detail.data?.job?.status;
+  useEffect(() => {
+    if (jobStatus === "COMPLETED") {
+      void queryClient.invalidateQueries({ queryKey: ["extraction", id] });
+      void queryClient.invalidateQueries({ queryKey: ["source-blocks", id] });
+      void queryClient.invalidateQueries({ queryKey: ["files"] });
+      void queryClient.invalidateQueries({ queryKey: ["semantic-review", id] });
+    }
+  }, [id, jobId, jobStatus, queryClient]);
 
   const document = detail.data?.file;
   const canPreview =
@@ -133,7 +150,7 @@ function DocumentWorkspace() {
   }
 
   async function action(
-    name: "process" | "finalize" | "retry" | "cancel" | "remove",
+    name: "process" | "finalize" | "retry" | "reextract" | "cancel" | "remove",
   ) {
     setBusy(true);
     setError("");
@@ -145,6 +162,8 @@ function DocumentWorkspace() {
         await api(`/files/${id}/${name}`, { method: "POST", body: "{}" });
       }
       await detail.refetch();
+      void queryClient.invalidateQueries({ queryKey: ["files"] });
+      void queryClient.invalidateQueries({ queryKey: ["activity"] });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not update the document.",
@@ -172,6 +191,9 @@ function DocumentWorkspace() {
   }
 
   const job = detail.data.job;
+  const extractionRunning =
+    isActive(document.status) ||
+    ["QUEUED", "RUNNING"].includes(job?.status ?? "");
   const progressPercent =
     job?.totalUnits && job.totalUnits > 0
       ? Math.min(100, Math.round((job.completedUnits / job.totalUnits) * 100))
@@ -179,7 +201,7 @@ function DocumentWorkspace() {
 
   return (
     <>
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link
           className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-700 hover:underline"
           href="/vault"
@@ -187,6 +209,15 @@ function DocumentWorkspace() {
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Back to vault
         </Link>
+        {["EXTRACTED", "NEEDS_REVIEW"].includes(document.status) && (
+          <Link
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-700 hover:underline"
+            href={`/documents/${id}/review`}
+          >
+            <Layers className="h-4 w-4" aria-hidden="true" />
+            Policy organization & review
+          </Link>
+        )}
       </div>
 
       <section className="card mb-6">
@@ -206,6 +237,14 @@ function DocumentWorkspace() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {["EXTRACTED", "NEEDS_REVIEW"].includes(document.status) && (
+              <Button asChild>
+                <Link href={`/documents/${id}/review`}>
+                  <Layers className="h-4 w-4" aria-hidden="true" />
+                  Organize policies
+                </Link>
+              </Button>
+            )}
             {document.status === "UPLOADED" && (
               <Button disabled={busy} onClick={() => void action("process")}>
                 Prepare document
@@ -222,14 +261,37 @@ function DocumentWorkspace() {
                 Retry extraction
               </Button>
             )}
-            {isActive(document.status) && (
+            {["EXTRACTED", "NEEDS_REVIEW", "UNSUPPORTED_SCAN"].includes(
+              document.status,
+            ) &&
+              !extractionRunning && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Re-extract the immutable PDF into a new draft? Existing published text and approved policy sections remain available while extraction runs.",
+                      )
+                    ) {
+                      void action("reextract");
+                    }
+                  }}
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  Re-extract PDF
+                </Button>
+              )}
+            {extractionRunning && (
               <Button
                 variant="outline"
                 disabled={busy}
                 onClick={() => void action("cancel")}
               >
                 <XCircle className="h-4 w-4" aria-hidden="true" />
-                Cancel processing
+                {isActive(document.status)
+                  ? "Cancel processing"
+                  : "Cancel re-extraction"}
               </Button>
             )}
             {canPreview && !preview && (
@@ -250,7 +312,7 @@ function DocumentWorkspace() {
                 onClick={() => {
                   if (
                     window.confirm(
-                      "Remove the original PDF and all extracted pages/blocks?",
+                      "Remove the original PDF and all extracted/organized policy records?",
                     )
                   ) {
                     void action("remove");
@@ -267,13 +329,16 @@ function DocumentWorkspace() {
         <div className="mt-3 space-y-2">
           <p role="status" className="text-sm font-medium text-slate-700 mb-0">
             {documentLabel(document.status)}
+            {!isActive(document.status) && extractionRunning
+              ? " · Re-extracting new generation in background"
+              : ""}
             {job?.stage === "RETRY_WAIT" ? " · Waiting to retry" : ""}
             {job?.totalUnits
               ? ` · ${job.completedUnits} of ${job.totalUnits} pages extracted`
               : ""}
           </p>
 
-          {isActive(document.status) && progressPercent !== null && (
+          {extractionRunning && progressPercent !== null && (
             <div className="h-2 w-full max-w-md overflow-hidden rounded-full bg-slate-200">
               <div
                 className="h-full bg-blue-600 transition-all duration-300"
@@ -282,7 +347,7 @@ function DocumentWorkspace() {
             </div>
           )}
 
-          {isActive(document.status) && (
+          {extractionRunning && (
             <div className="notice my-2 flex items-start gap-2">
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
               <span>

@@ -47,3 +47,17 @@ services:
         value: policydiff-private
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_MODEL_SEGMENTATION
+        sync: false
+      - key: AI_TIMEOUT_MS
+        value: "30000"
+      - key: SEGMENTATION_MAX_INPUT_TOKENS
+        value: "12000"
+      - key: SEGMENTATION_MAX_OUTPUT_TOKENS
+        value: "4000"
+      - key: SEGMENTATION_MAX_WINDOWS
+        value: "30"
+      - key: SEGMENTATION_MAX_REPAIR_ATTEMPTS
+        value: "1"
+      - key: SEGMENTATION_MAX_SECTIONS
+        value: "50"

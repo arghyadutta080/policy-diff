@@ -25,7 +25,7 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
     if (error.status >= 500) {
       logger.error(
         { requestId, method: req.method, path: req.path, code: error.code },
-        error.message,
+        "Request failed",
       );
     }
     return res.status(error.status).json({
@@ -59,18 +59,20 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   }
 
   // Log only sanitized error metadata; never log headers, cookies, credentials, or raw payloads.
-  const errName = error instanceof Error ? error.name : "UnknownError";
-  const errCode =
-    typeof (error as { code?: unknown })?.code === "string"
-      ? (error as { code: string }).code
+  const errorName = error instanceof Error ? error.name : "UnknownError";
+  const rawCode = (error as { code?: unknown } | null)?.code;
+  const errorCode =
+    typeof rawCode === "string" && /^[A-Z0-9_]{1,40}$/i.test(rawCode)
+      ? rawCode
       : undefined;
   logger.error(
     {
       requestId,
       method: req.method,
       path: req.path,
-      errorName: errName,
-      errorCode: errCode,
+      code: "INTERNAL_ERROR",
+      errorName,
+      errorCode,
     },
     "Unhandled server error",
   );

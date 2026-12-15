@@ -1,7 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { Activity, FolderLock, LayoutDashboard, Settings } from "lucide-react";
@@ -17,17 +17,25 @@ const NAV_ITEMS = [
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
+function PrivateWorkspace({ children }: { children: ReactNode }) {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+  useEffect(() => () => client.clear(), [client]);
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+
 export function ProtectedShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
   const user = useAuth((s) => s.user);
+  const epoch = useAuth(s => s.epoch);
 
   const query = useQuery({
-    queryKey: ["session"],
+    queryKey: ["session", epoch],
     queryFn: () => api<{ user: UserProfile }>("/auth/me"),
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
     refetchInterval: 60_000,
+    gcTime: 0,
   });
 
   const isUnauthorized =
@@ -75,6 +83,9 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
       </main>
     );
   }
+  if (!query.isFetchedAfterMount || !user || query.data?.user.id !== user.id) {
+    return <main id="main"><p role="status">Checking your session…</p></main>;
+  }
 
   return (
     <main id="main">
@@ -101,7 +112,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
           </div>
         )}
       </div>
-      {children}
+      <PrivateWorkspace key={epoch}>{children}</PrivateWorkspace>
     </main>
   );
 }

@@ -91,6 +91,7 @@ model DocumentExtraction {
   document SourceDocument @relation(fields: [documentId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
   pages DocumentPage[]
   job ProcessingJob?
+  semanticRuns SegmentationRun[]
   @@unique([id, documentId, workspaceId])
   @@index([documentId, status])
 }
@@ -124,7 +125,9 @@ model DocumentTextBlock {
 
 model ProcessingJob {
   id String @id @default(uuid()) @db.Uuid
-  extractionId String @unique @db.Uuid
+  kind String @default("EXTRACTION")
+  extractionId String? @unique @db.Uuid
+  semanticRunId String? @unique @db.Uuid
   documentId String @db.Uuid
   workspaceId String @db.Uuid
   status String @default("QUEUED")
@@ -141,9 +144,159 @@ model ProcessingJob {
   startedAt DateTime?
   completedAt DateTime?
   cancellationRequestedAt DateTime?
-  extraction DocumentExtraction @relation(fields: [extractionId, documentId, workspaceId], references: [id, documentId, workspaceId], onDelete: Cascade)
+  extraction DocumentExtraction? @relation(fields: [extractionId, documentId, workspaceId], references: [id, documentId, workspaceId], onDelete: Cascade)
+  semanticRun SegmentationRun? @relation(fields: [semanticRunId, documentId, workspaceId], references: [id, documentId, workspaceId], onDelete: Cascade)
   @@unique([extractionId, documentId, workspaceId])
+  @@unique([semanticRunId, documentId, workspaceId])
   @@index([workspaceId, createdAt])
   @@index([documentId, workspaceId, createdAt])
   @@index([status, updatedAt])
+}
+
+model SegmentationRun {
+  id String @id @default(uuid()) @db.Uuid
+  extractionId String @db.Uuid
+  documentId String @db.Uuid
+  workspaceId String @db.Uuid
+  status String @default("QUEUED")
+  consentedAt DateTime
+  consentVersion String
+  correction String?
+  classifierModel String
+  segmenterModel String
+  promptVersion String
+  unitVersion String
+  settings Json
+  prepared Boolean @default(false)
+  quality Json @default("{}")
+  classification Json?
+  decision String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  extraction DocumentExtraction @relation(fields: [extractionId, documentId, workspaceId], references: [id, documentId, workspaceId], onDelete: Cascade)
+  job ProcessingJob?
+  units SemanticUnit[]
+  checkpoints SemanticCheckpoint[]
+  revision SegmentationRevision?
+  @@unique([id, workspaceId])
+  @@unique([id, documentId, workspaceId])
+  @@index([documentId, workspaceId, createdAt])
+}
+
+model SemanticUnit {
+  runId String @db.Uuid
+  workspaceId String @db.Uuid
+  ordinal Int
+  kind String
+  text String
+  firstPage Int
+  lastPage Int
+  spans Json
+  warnings Json
+  run SegmentationRun @relation(fields: [runId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  memberships SectionMembership[]
+  @@id([runId, workspaceId, ordinal])
+}
+
+model SemanticCheckpoint {
+  runId String @db.Uuid
+  workspaceId String @db.Uuid
+  phase String
+  window Int
+  result Json?
+  calls Int @default(0)
+  repairs Int @default(0)
+  usage Json?
+  model String
+  createdAt DateTime @default(now())
+  run SegmentationRun @relation(fields: [runId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  @@id([runId, workspaceId, phase, window])
+}
+
+model SegmentationRevision {
+  id String @id @default(uuid()) @db.Uuid
+  runId String @unique @db.Uuid
+  workspaceId String @db.Uuid
+  version Int @default(1)
+  content Json
+  approvedAt DateTime?
+  updatedAt DateTime @updatedAt
+  run SegmentationRun @relation(fields: [runId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+  collection PolicyCollection?
+  amendment PendingAmendment?
+  @@unique([runId, workspaceId])
+  @@unique([id, runId, workspaceId])
+}
+
+model PolicyCollection {
+  id String @id @default(uuid()) @db.Uuid
+  revisionId String @unique @db.Uuid
+  runId String @db.Uuid
+  workspaceId String @db.Uuid
+  title String
+  description String
+  createdAt DateTime @default(now())
+  revision SegmentationRevision @relation(fields: [revisionId, runId, workspaceId], references: [id, runId, workspaceId], onDelete: Cascade)
+  sections PolicySection[]
+  @@unique([revisionId, runId, workspaceId])
+  @@unique([id, runId, workspaceId])
+  @@index([workspaceId, createdAt])
+}
+
+model PolicySection {
+  id String @id @default(uuid()) @db.Uuid
+  collectionId String @db.Uuid
+  runId String @db.Uuid
+  workspaceId String @db.Uuid
+  position Int
+  title String
+  canonicalTopic String
+  description String
+  startPage Int @default(1)
+  endPage Int @default(1)
+  pageRanges Json @default("[]")
+  headings Json @default("[]")
+  collection PolicyCollection @relation(fields: [collectionId, runId, workspaceId], references: [id, runId, workspaceId], onDelete: Cascade)
+  memberships SectionMembership[]
+  dependencies SectionDependency[] @relation("DependentSection")
+  referencedBy SectionDependency[] @relation("SupportingSection")
+  @@unique([id, runId, workspaceId])
+  @@unique([collectionId, position])
+}
+
+model SectionMembership {
+  sectionId String @db.Uuid
+  runId String @db.Uuid
+  workspaceId String @db.Uuid
+  ordinal Int
+  kind String
+  section PolicySection @relation(fields: [sectionId, runId, workspaceId], references: [id, runId, workspaceId], onDelete: Cascade)
+  unit SemanticUnit @relation(fields: [runId, workspaceId, ordinal], references: [runId, workspaceId, ordinal], onDelete: Cascade)
+  @@id([sectionId, ordinal])
+  @@index([runId, workspaceId, ordinal])
+}
+
+model SectionDependency {
+  sectionId String @db.Uuid
+  targetSectionId String @db.Uuid
+  runId String @db.Uuid
+  workspaceId String @db.Uuid
+  reason String
+  supportingOrdinals Int[]
+  section PolicySection @relation("DependentSection", fields: [sectionId, runId, workspaceId], references: [id, runId, workspaceId], onDelete: Cascade)
+  target PolicySection @relation("SupportingSection", fields: [targetSectionId, runId, workspaceId], references: [id, runId, workspaceId], onDelete: Cascade)
+  @@id([sectionId, targetSectionId])
+  @@index([targetSectionId])
+}
+
+model PendingAmendment {
+  id String @id @default(uuid()) @db.Uuid
+  revisionId String @unique @db.Uuid
+  runId String @db.Uuid
+  workspaceId String @db.Uuid
+  details Json
+  createdAt DateTime @default(now())
+  revision SegmentationRevision @relation(fields: [revisionId, runId, workspaceId], references: [id, runId, workspaceId], onDelete: Cascade)
+  @@unique([revisionId, runId, workspaceId])
+  @@index([workspaceId, createdAt])
 }

@@ -16,6 +16,12 @@ import type {
 } from "@policydiff/contracts";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { PolicyLibrary } from "@/features/documents/policy-library";
+import { SemanticStatusBadge } from "@/features/documents/semantic-badge";
+import {
+  isSemanticActive,
+  semanticAction,
+} from "@/features/documents/semantic-labels";
 import {
   StatusBadge,
   formatDateTime,
@@ -45,7 +51,11 @@ export default function VaultPage() {
     refetchInterval: (query) => {
       if (query.state.error) return 15_000;
       const hasWork = query.state.data?.files.some(
-        (file) => isActive(file.status) || file.status === "DELETION_PENDING",
+        (file) =>
+          isActive(file.status) ||
+          file.reextracting ||
+          file.status === "DELETION_PENDING" ||
+          isSemanticActive(file.semanticStatus),
       );
       return hasWork ? 4000 : false;
     },
@@ -165,16 +175,22 @@ export default function VaultPage() {
   }
 
   const hasActiveJobs =
-    files.data?.files.some((file) => isActive(file.status)) ?? false;
+    files.data?.files.some(
+      (file) =>
+        isActive(file.status) ||
+        file.reextracting ||
+        isSemanticActive(file.semanticStatus),
+    ) ?? false;
 
   return (
     <>
-      <span className="eyebrow">Private document vault</span>
-      <h1>Policy vault</h1>
+      <span className="eyebrow">Personal workspace</span>
+      <h1>My policy vault</h1>
       <p>
-        Upload original PDF policies directly to encrypted private storage,
-        track background extraction, and inspect source evidence.
+        Your private, organized library of documents, indexed policy categories,
+        and source PDFs.
       </p>
+      <PolicyLibrary />
 
       <section className="card mb-6">
         <div className="flex items-center gap-2 mb-2">
@@ -231,9 +247,9 @@ export default function VaultPage() {
         <div className="notice mt-0 mb-6 flex items-start gap-2.5" role="status">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" aria-hidden="true" />
           <span>
-            Background extraction is saved in your account database. You can
-            safely reload or navigate away and check progress anytime from Vault
-            or Activity.
+            Background extraction and policy organization run in PostgreSQL and
+            BullMQ. You can safely reload or navigate away and check progress
+            anytime from Vault or Activity.
           </span>
         </div>
       )}
@@ -280,11 +296,23 @@ export default function VaultPage() {
                   <div className="flex flex-wrap items-center gap-2.5 mb-1">
                     <Link
                       className="font-semibold text-slate-900 hover:text-blue-700 hover:underline truncate"
-                      href={`/documents/${file.id}`}
+                      href={`/documents/${file.id}${["EXTRACTED", "NEEDS_REVIEW"].includes(file.status) ? "/review" : ""}`}
                     >
                       {file.name}
                     </Link>
                     <StatusBadge status={file.status} />
+                    {file.reextracting && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse"
+                          aria-hidden="true"
+                        />
+                        Re-extracting PDF
+                      </span>
+                    )}
+                    {file.semanticStatus && (
+                      <SemanticStatusBadge value={file.semanticStatus} />
+                    )}
                   </div>
                   <p className="mb-0 text-xs text-slate-500">
                     {formatFileSize(file.sizeBytes)} · Uploaded{" "}
@@ -331,7 +359,12 @@ export default function VaultPage() {
                     </Button>
                   )}
 
-                  {["EXTRACTED", "NEEDS_REVIEW", "UNSUPPORTED_SCAN", "DUPLICATE"].includes(
+                    {["EXTRACTED", "NEEDS_REVIEW"].includes(file.status) && (
+                      <Button size="sm" asChild><Link href={`/documents/${file.id}/review`}>
+                        {semanticAction(file.semanticStatus)}
+                      </Link></Button>
+                    )}
+                    {["UNSUPPORTED_SCAN", "DUPLICATE"].includes(
                     file.status,
                   ) && (
                     <Button size="sm" variant="outline" asChild>

@@ -107,7 +107,7 @@ export async function processDocument(
       },
       include: { extraction: { include: { document: true } } },
     });
-    if (!job) return null;
+    if (!job?.extraction || job.kind !== "EXTRACTION") return null;
 
     if (job.attemptCount >= job.maxAttempts) {
       await tx.sourceDocument.updateMany({
@@ -136,13 +136,21 @@ export async function processDocument(
       return null;
     }
 
+    const isInitial = activeDocumentStatuses.includes(job.extraction.document.status);
+    const reextractable = ["EXTRACTED", "NEEDS_REVIEW", "UNSUPPORTED_SCAN"].includes(
+      job.extraction.document.status,
+    );
+    if (!isInitial && !reextractable) return null;
+
     const locked = await tx.sourceDocument.updateMany({
       where: {
         id: documentId,
         workspaceId,
-        status: { in: activeDocumentStatuses },
+        status: isInitial
+          ? { in: activeDocumentStatuses }
+          : { in: ["EXTRACTED", "NEEDS_REVIEW", "UNSUPPORTED_SCAN"] },
       },
-      data: { status: "VALIDATING" },
+      data: isInitial ? { status: "VALIDATING" } : { updatedAt: new Date() },
     });
     if (!locked.count) return null;
 
@@ -167,10 +175,11 @@ export async function processDocument(
     if (!count.count) throw new ClaimLost();
 
     await tx.documentPage.deleteMany({ where: { extractionId } });
-    return job;
+    return { ...job, isInitial, extraction: job.extraction };
   });
 
   if (!claimed) return;
+  const { isInitial } = claimed;
 
   async function write<T>(
     status: string,
@@ -181,9 +190,11 @@ export async function processDocument(
         where: {
           id: documentId,
           workspaceId,
-          status: { in: activeDocumentStatuses },
+          status: isInitial
+            ? { in: activeDocumentStatuses }
+            : { in: ["EXTRACTED", "NEEDS_REVIEW", "UNSUPPORTED_SCAN"] },
         },
-        data: { status },
+        data: isInitial ? { status } : { updatedAt: new Date() },
       });
       const current = await tx.processingJob.findFirst({
         where: { id, claim, status: "RUNNING" },
@@ -351,6 +362,17 @@ export async function processDocument(
       }
 
       const completedAt = new Date();
+      if (!isInitial && !duplicate) {
+        await tx.documentExtraction.updateMany({
+          where: {
+            documentId,
+            workspaceId,
+            id: { not: extractionId },
+            status: "PUBLISHED",
+          },
+          data: { status: "ARCHIVED" },
+        });
+      }
       await tx.documentExtraction.update({
         where: { id: extractionId },
         data: {

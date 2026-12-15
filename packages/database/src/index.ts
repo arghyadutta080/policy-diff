@@ -19,6 +19,10 @@ export function createDatabase(url: string) {
       idleTimeoutMillis: 10_000,
       query_timeout: 20_000,
     }),
+    transactionOptions: {
+      maxWait: 10_000,
+      timeout: 20_000,
+    },
   });
 }
 

@@ -6,8 +6,14 @@ import type { Env } from "../../config/env.js";
 import { logger } from "../../infrastructure/logger.js";
 import { storageAdapter } from "../../infrastructure/storage.js";
 import { processDocument, type ProcessingPayload } from "./processing.js";
+import {
+  lockSemanticSource,
+  processSemantic,
+  type SemanticPayload,
+} from "../semantic/worker.js";
 
 const queueName = "document-extraction";
+type QueuePayload = ProcessingPayload | SemanticPayload;
 
 export function documentQueue(env: Env, db: Database) {
   const producer = new Redis(env.REDIS_URL, {
@@ -24,7 +30,7 @@ export function documentQueue(env: Env, db: Database) {
     ),
   );
 
-  const queue = new Queue<ProcessingPayload>(queueName, {
+  const queue = new Queue<QueuePayload>(queueName, {
     connection: producer,
     prefix: env.QUEUE_PREFIX,
   });
@@ -49,13 +55,17 @@ export function documentQueue(env: Env, db: Database) {
 
   const worker =
     consumer &&
-    new Worker<ProcessingPayload>(
+    new Worker<QueuePayload>(
       queueName,
-      (job) => processDocument(db, env, job.data),
+      (job) =>
+        "runId" in job.data
+          ? processSemantic(db, env, job.data)
+          : processDocument(db, env, job.data),
       {
         connection: consumer,
         prefix: env.QUEUE_PREFIX,
         concurrency: env.WORKER_CONCURRENCY,
+        lockDuration: 60_000,
         maxStalledCount: 2,
       },
     );
@@ -81,7 +91,11 @@ export function documentQueue(env: Env, db: Database) {
       if (closing) return;
       const item = await queue.getJob(job.id);
       const state = await item?.getState();
-      if (state === "waiting" || state === "delayed" || state === "prioritized") {
+      if (
+        state === "waiting" ||
+        state === "delayed" ||
+        state === "prioritized"
+      ) {
         // A worker can claim the queue item between getState and remove.
         await item?.remove().catch(() => {});
       }
@@ -111,15 +125,60 @@ export function documentQueue(env: Env, db: Database) {
         (!existing && job.attemptCount >= job.maxAttempts)
       ) {
         await db.$transaction(async (tx) => {
+          if (job.kind === "SEMANTIC" && job.semanticRunId) {
+            if (
+              !(await lockSemanticSource(tx, job.documentId, job.workspaceId))
+            )
+              return;
+            const changed = await tx.processingJob.updateMany({
+              where: {
+                id: job.id,
+                status: job.status,
+                updatedAt: job.updatedAt,
+              },
+              data: {
+                status: "FAILED",
+                stage: "SEMANTIC_FAILED",
+                claim: null,
+                completedAt: new Date(),
+                errorCode: "SEMANTIC_INTERRUPTED",
+                errorMessage:
+                  "Policy organization was interrupted. Retry the document.",
+              },
+            });
+            if (changed.count)
+              await tx.segmentationRun.updateMany({
+                where: {
+                  id: job.semanticRunId,
+                  workspaceId: job.workspaceId,
+                  status: { in: ["QUEUED", "RUNNING"] },
+                },
+                data: { status: "FAILED" },
+              });
+            return;
+          }
+          if (!job.extractionId) return;
           const locked = await tx.sourceDocument.updateMany({
             where: {
               id: job.documentId,
               workspaceId: job.workspaceId,
-              status: { in: activeDocumentStatuses },
+              status: {
+                in: [
+                  ...activeDocumentStatuses,
+                  "EXTRACTED",
+                  "NEEDS_REVIEW",
+                  "UNSUPPORTED_SCAN",
+                ],
+              },
             },
             data: { updatedAt: new Date() },
           });
           if (!locked.count) return;
+          const doc = await tx.sourceDocument.findUnique({
+            where: { id: job.documentId },
+            select: { status: true },
+          });
+          if (!doc) return;
 
           const changed = await tx.processingJob.updateMany({
             where: { id: job.id, status: job.status, updatedAt: job.updatedAt },
@@ -140,21 +199,29 @@ export function documentQueue(env: Env, db: Database) {
               where: { id: job.extractionId },
               data: { status: "FAILED", completedAt: new Date() },
             });
-            await tx.sourceDocument.update({
-              where: { id: job.documentId },
-              data: { status: "EXTRACTION_FAILED" },
-            });
+            if (activeDocumentStatuses.includes(doc.status)) {
+              await tx.sourceDocument.update({
+                where: { id: job.documentId },
+                data: { status: "EXTRACTION_FAILED" },
+              });
+            }
           }
         });
       } else if (!existing) {
+        const ids = {
+          jobId: job.id,
+          workspaceId: job.workspaceId,
+          documentId: job.documentId,
+        };
+        const data = job.semanticRunId
+          ? { ...ids, runId: job.semanticRunId }
+          : job.extractionId
+            ? { ...ids, extractionGenerationId: job.extractionId }
+            : null;
+        if (!data) continue;
         await queue.add(
-          "extract",
-          {
-            jobId: job.id,
-            workspaceId: job.workspaceId,
-            documentId: job.documentId,
-            extractionGenerationId: job.extractionId,
-          },
+          job.kind === "SEMANTIC" ? "organize" : "extract",
+          data,
           {
             jobId: job.id,
             attempts: Math.max(1, job.maxAttempts - job.attemptCount),
@@ -243,13 +310,8 @@ export function documentQueue(env: Env, db: Database) {
       .then((results) => {
         for (const result of results) {
           if (result.status === "rejected") {
-            const err = result.reason as { name?: string; message?: string } | undefined;
             logger.warn(
-              {
-                code: "DOCUMENT_MAINTENANCE_PENDING",
-                errorName: err?.name ?? "Error",
-                errorMessage: typeof err?.message === "string" ? err.message.slice(0, 200) : undefined,
-              },
+              { code: "DOCUMENT_MAINTENANCE_PENDING" },
               "Document maintenance will retry",
             );
           }

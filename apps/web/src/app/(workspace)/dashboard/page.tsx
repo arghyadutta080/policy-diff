@@ -9,8 +9,8 @@ import {
   StatusBadge,
   formatDateTime,
   formatFileSize,
-  isActive,
 } from "@/features/documents/status";
+import { SemanticStatusBadge } from "@/features/documents/semantic-badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 
@@ -30,7 +30,9 @@ export default function Dashboard() {
   const extractedCount = docs.filter((d) =>
     ["EXTRACTED", "NEEDS_REVIEW", "DUPLICATE"].includes(d.status),
   ).length;
-  const activeCount = docs.filter((d) => isActive(d.status)).length;
+  const activeCount = (jobs.data?.jobs ?? []).filter((j) =>
+    ["QUEUED", "RUNNING"].includes(j.status),
+  ).length;
   const recentDocs = docs.slice(0, 5);
 
   return (
@@ -39,7 +41,7 @@ export default function Dashboard() {
       <h1>Welcome{user ? `, ${user.name}` : ""}.</h1>
       <p>
         Manage your private policy PDFs, monitor background extraction, and
-        verify source coordinates before AI segmentation arrives.
+        review AI-organized policy sections and pending amendments.
       </p>
 
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
@@ -127,7 +129,7 @@ export default function Dashboard() {
                 <div className="min-w-0">
                   <Link
                     className="font-semibold text-slate-900 hover:text-blue-700 hover:underline"
-                    href={`/documents/${doc.id}`}
+                    href={`/documents/${doc.id}${["EXTRACTED", "NEEDS_REVIEW"].includes(doc.status) ? "/review" : ""}`}
                   >
                     {doc.name}
                   </Link>
@@ -136,7 +138,12 @@ export default function Dashboard() {
                     {doc.pageCount ? ` · ${doc.pageCount} pages` : ""}
                   </p>
                 </div>
-                <StatusBadge status={doc.status} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status={doc.status} />
+                  {doc.semanticStatus && (
+                    <SemanticStatusBadge value={doc.semanticStatus} />
+                  )}
+                </div>
               </li>
             ))}
           </ul>

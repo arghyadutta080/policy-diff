@@ -16,7 +16,7 @@ export function PdfViewer({
   url: string;
   page: number;
   zoom: number | null;
-  highlight: SourceBlock | null;
+  highlight: Pick<SourceBlock, "items"> | null;
   onPageCount: (count: number) => void;
   refresh: () => void;
 }) {

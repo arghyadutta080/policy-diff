@@ -39,7 +39,6 @@ export default function Settings() {
         body: JSON.stringify({ name }),
       });
       useAuth.getState().setUser(result.user);
-      query.setQueryData(["session"], result);
       setName(result.user.name);
       setNotice("Profile saved.");
     } catch (e) {

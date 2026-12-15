@@ -17,6 +17,29 @@ const input = workerData as {
   maxChars: number;
 };
 const numbered = /^(?:§\s*)?\d+(?:\.\d+)*[.)]?\s+\S/;
+const allCapsHeading = (text: string) => {
+  const letters = text.replace(/[^A-Za-z]/g, "");
+  return (
+    letters.length >= 4 &&
+    letters === letters.toUpperCase() &&
+    text.length <= 115 &&
+    !/[.?!]$/.test(text)
+  );
+};
+const subtitleLine = (text: string) =>
+  /^\([A-Z][A-Za-z0-9 &/,-]{3,85}\)$/.test(text);
+const proseNumberedSentence = (text: string) =>
+  numbered.test(text) &&
+  (text.length > 78 || /[.?!]$/.test(text) || /:\s+\S.{20,}/.test(text));
+const shortTopicHeading = (text: string) =>
+  numbered.test(text) && !proseNumberedSentence(text);
+const titleCaseHeading = (text: string) =>
+  text.length >= 4 &&
+  text.length <= 72 &&
+  !/[.?!,;]$/.test(text) &&
+  !/^(note|tip|disclaimer|example|page)\b/i.test(text) &&
+  /^[A-Z][A-Za-z0-9\s/&()'–-]{3,71}$/.test(text) &&
+  text.split(/\s+/).length <= 9;
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 let itemCount = 0;
 let charCount = 0;
@@ -126,6 +149,10 @@ async function run() {
             const scale = Math.hypot(a, b);
             const size = Math.hypot(c, d);
             const style = styles[source.fontName];
+            const commonFont = page.commonObjs.has(source.fontName)
+              ? (page.commonObjs.get(source.fontName) as { name?: string } | null)
+              : null;
+            const fontLabel = `${style?.fontFamily ?? ""} ${commonFont?.name ?? ""}`;
             const ascent = style?.ascent;
             const descent = style?.descent;
             const length = Math.abs(source.width);
@@ -161,7 +188,7 @@ async function run() {
               x: Number.isFinite(x) ? x / width : 0,
               y: Number.isFinite(y) ? y / height : 0,
               size: Number.isFinite(size) ? size : 0,
-              bold: /bold/i.test(style?.fontFamily ?? ""),
+              bold: /bold|black|heavy|semibold|demi/i.test(fontLabel),
               item: {
                 id: runs.length,
                 text: source.str,
@@ -236,37 +263,51 @@ async function run() {
         const previous = lines[index - 1]?.[0].y;
         const whitespace =
           previous === undefined ||
-          Math.abs(line[0].y - previous) * height > median * 1.6;
+          Math.abs(line[0].y - previous) * height > median * 1.35;
         const isTableLine = tableLines.has(line);
-        const heading =
-          title.length <= 160 &&
-          !isTableLine &&
-          (bookmarks.has(title) ||
-            numbered.test(title) ||
-            line.some(
-              (run) => run.size > median * 1.2 || (run.bold && whitespace),
-            ));
         const edge =
-          line[0].y < 0.045
+          line[0].y < 0.13
             ? "header_candidate"
-            : line[0].y > 0.955
+            : line[0].y > 0.88
               ? "footer_candidate"
               : null;
+        const allBold = line.length > 0 && line.every((run) => run.bold);
+        const largeHeading =
+          line.some((run) => run.size > median * 1.18) &&
+          !proseNumberedSentence(title);
+        const boldHeading =
+          allBold && whitespace && !/[.?!]$/.test(title) && title.length <= 95;
+        const heading =
+          title.length >= 2 &&
+          title.length <= 130 &&
+          !isTableLine &&
+          !edge &&
+          (bookmarks.has(title) ||
+            largeHeading ||
+            boldHeading ||
+            (whitespace && allCapsHeading(title)) ||
+            subtitleLine(title) ||
+            shortTopicHeading(title) ||
+            (whitespace && titleCaseHeading(title)));
         const blockType =
           edge ??
           (isTableLine
             ? "table_candidate"
             : heading
               ? "heading"
-              : /^[•–-]\s/.test(title)
+              : /^[•●○➢➔–-]\s/.test(title)
                 ? "list"
                 : "paragraph");
         const headingLevel =
           blockType === "heading"
-            ? Math.min(
-                6,
-                title.match(/^\d+(?:\.\d+)*/)?.[0].split(".").length ?? 1,
-              )
+            ? allCapsHeading(title) || largeHeading
+              ? 1
+              : subtitleLine(title)
+                ? 2
+                : Math.min(
+                    6,
+                    title.match(/^\d+(?:\.\d+)*/)?.[0].split(".").length ?? 2,
+                  )
             : null;
         blocks.push({
           readingOrder: index,
