@@ -91,7 +91,7 @@ model DocumentExtraction {
   document SourceDocument @relation(fields: [documentId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
   pages DocumentPage[]
   job ProcessingJob?
-  semanticRuns SegmentationRun[]
+  indexRuns PolicyIndexRun[]
   @@unique([id, documentId, workspaceId])
   @@index([documentId, status])
 }
