@@ -17,19 +17,19 @@ import {
   type Classification,
   type DocumentType,
   type DraftEdit,
-  type ReviewDraft,
-  type SemanticQuality,
+  type IndexingQuality,
+  type PolicyIndexDraft,
 } from "@policydiff/contracts";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { SemanticStatusBadge } from "@/features/documents/semantic-badge";
-import { documentTypes } from "@/features/documents/semantic-labels";
-import { SemanticEditor } from "@/features/documents/semantic-editor";
-import { SemanticPreview } from "@/features/documents/semantic-preview";
+import { IndexStatusBadge } from "@/features/documents/index-status-badge";
+import { documentTypes } from "@/features/documents/policy-index-labels";
+import { PolicyCategoryEditor } from "@/features/documents/policy-category-editor";
+import { PolicyReaderPreview } from "@/features/documents/policy-reader-preview";
 import {
-  SemanticProgress,
-  type SemanticJobProgress,
-} from "@/features/documents/semantic-progress";
+  PolicyIndexProgress,
+  type PolicyIndexJobProgress,
+} from "@/features/documents/policy-index-progress";
 
 type Review = {
   document: {
@@ -47,14 +47,14 @@ type Review = {
     prepared: boolean;
     decision: DocumentType | null;
     extractionId: string;
-    quality: SemanticQuality;
+    quality: IndexingQuality;
     classification: Classification | null;
-    job: SemanticJobProgress | null;
+    job: PolicyIndexJobProgress | null;
     revision: {
       id: string;
       version: number;
       approvedAt: string | null;
-      content: ReviewDraft;
+      content: PolicyIndexDraft;
     } | null;
   };
 };
@@ -65,25 +65,25 @@ function ReviewWorkspace() {
   const params = useSearchParams();
   const client = useQueryClient();
 
-  const initialSection = params.get("section");
+  const initialCategory = params.get("category") ?? params.get("section");
   const initialPage = Number(params.get("page")) || null;
 
   const [consent, setConsent] = useState(false);
   const [correction, setCorrection] = useState<
     Exclude<DocumentType, "UNCERTAIN"> | ""
   >("");
-  const [selectedId, setSelectedId] = useState<string | null>(initialSection);
+  const [selectedId, setSelectedId] = useState<string | null>(initialCategory);
   const [targetPage, setTargetPage] = useState<number | null>(initialPage);
   const [acknowledge, setAcknowledge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const path = `/semantic/documents/${id}`;
+  const path = `/policy-index/documents/${id}`;
 
   // Sync active category & page focus to URL for browser reload persistence.
   useEffect(() => {
     const next = new URLSearchParams();
-    if (selectedId) next.set("section", selectedId);
+    if (selectedId) next.set("category", selectedId);
     if (targetPage !== null && targetPage > 0)
       next.set("page", String(targetPage));
     const nextQuery = next.toString();
@@ -97,7 +97,7 @@ function ReviewWorkspace() {
   }, [selectedId, targetPage, id, router]);
 
   const state = useQuery({
-    queryKey: ["semantic-review", id],
+    queryKey: ["policy-index-review", id],
     queryFn: ({ signal }) => api<Review>(path, { signal }),
     refetchInterval: (query) =>
       query.state.error
@@ -134,8 +134,8 @@ function ReviewWorkspace() {
 
   const selectedCategory =
     hasPolicy && revision
-      ? (revision.content.sections.find((s) => s.id === selectedId) ??
-        revision.content.sections[0] ??
+      ? (revision.content.categories.find((c) => c.id === selectedId) ??
+        revision.content.categories[0] ??
         null)
       : null;
 
@@ -237,7 +237,7 @@ function ReviewWorkspace() {
           </div>
           {run?.job && (
             <div role="status">
-              <SemanticStatusBadge value={run.job.stage} active={active} />
+              <IndexStatusBadge value={run.job.stage} active={active} />
             </div>
           )}
         </div>
@@ -249,7 +249,7 @@ function ReviewWorkspace() {
         )}
 
         {active && run?.job && (
-          <SemanticProgress
+          <PolicyIndexProgress
             job={run.job}
             prepared={run.prepared}
             decision={run.decision ?? type ?? null}
@@ -326,9 +326,9 @@ function ReviewWorkspace() {
                 )}
               </div>
               <p className="text-sm text-slate-700">{classification.reason}</p>
-              {classification.evidenceUnitIds.length > 0 && (
+              {classification.evidencePages.length > 0 && (
                 <div className="flex flex-wrap gap-2">
-                  {classification.evidenceUnitIds.map((pageNo) => (
+                  {classification.evidencePages.map((pageNo) => (
                     <button
                       type="button"
                       key={pageNo}
@@ -364,7 +364,7 @@ function ReviewWorkspace() {
                   <ul className="space-y-2">
                     {classification.facts.map((fact) => (
                       <li
-                        key={`${fact.kind}-${fact.unit}-${fact.quote}`}
+                        key={`${fact.kind}-${fact.page}-${fact.quote}`}
                         className="rounded-lg border border-slate-200 bg-slate-50 p-2.5"
                       >
                         <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -377,9 +377,9 @@ function ReviewWorkspace() {
                         <button
                           type="button"
                           className="text-left text-sm font-medium text-blue-700 hover:underline"
-                          onClick={() => setTargetPage(fact.unit)}
+                          onClick={() => setTargetPage(fact.page)}
                         >
-                          &ldquo;{fact.quote}&rdquo; (Page {fact.unit})
+                          &ldquo;{fact.quote}&rdquo; (Page {fact.page})
                         </button>
                       </li>
                     ))}
@@ -394,7 +394,7 @@ function ReviewWorkspace() {
           )}
 
           {hasPolicy && revision && (
-            <SemanticEditor
+            <PolicyCategoryEditor
               key={run!.id}
               draft={revision.content}
               version={revision.version}
@@ -569,7 +569,7 @@ function ReviewWorkspace() {
         </div>
 
         {state.data.canStart && (
-          <SemanticPreview
+          <PolicyReaderPreview
             documentId={id}
             totalDocumentPages={pageCount}
             category={selectedCategory}

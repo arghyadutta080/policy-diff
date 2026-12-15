@@ -11,7 +11,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import type { ReviewedSection } from "@policydiff/contracts";
+import type { IndexedCategory } from "@policydiff/contracts";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +20,7 @@ import {
 } from "@/features/documents/page-format";
 import { PdfViewer } from "./pdf-viewer";
 
-export function SemanticPreview({
+export function PolicyReaderPreview({
   documentId,
   totalDocumentPages,
   category,
@@ -29,7 +29,7 @@ export function SemanticPreview({
 }: {
   documentId: string;
   totalDocumentPages: number | null;
-  category: ReviewedSection | null;
+  category: IndexedCategory | null;
   targetPage: number | null;
   onClearCategory?: () => void;
 }) {
@@ -45,7 +45,7 @@ export function SemanticPreview({
   const show = visible || category !== null || targetPage !== null;
 
   const signed = useQuery({
-    queryKey: ["semantic-preview", documentId],
+    queryKey: ["policy-index-preview", documentId],
     enabled: show,
     staleTime: 4 * 60_000,
     gcTime: 0,

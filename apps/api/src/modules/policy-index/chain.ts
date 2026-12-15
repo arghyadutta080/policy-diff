@@ -3,9 +3,9 @@ import type { z } from "zod";
 import type {
   Classification,
   DocumentType,
+  IndexedCategory,
   PageRange,
-  ReviewDraft,
-  ReviewedSection,
+  PolicyIndexDraft,
 } from "@policydiff/contracts";
 import type { Env } from "../../config/env.js";
 import {
@@ -19,18 +19,18 @@ import {
 import { makeCategory, mergePageRanges, uncoveredPagesOf } from "./draft.js";
 import {
   headingCategoriesSchema,
+  IndexingFailure,
+  type IndexingSettings,
   intakeSchema,
   invokeLangChainStructured,
   normalizeCategoriesRaw,
   normalizeIntakeRaw,
-  SemanticFailure,
   tocCategoriesSchema,
   wireHeadingCategoriesSchema,
   wireIntakeSchema,
   wireTocCategoriesSchema,
   type HeadingCategoriesProposal,
   type IntakeProposal,
-  type SemanticSettings,
   type StructuredCallResult,
   type TocCategoriesProposal,
 } from "./model.js";
@@ -53,7 +53,7 @@ export type WorkflowContext = {
   correction: DocumentType | null;
   classifierModel: string;
   segmenterModel: string;
-  settings: SemanticSettings;
+  settings: IndexingSettings;
   digest: DocumentDigest;
 };
 
@@ -81,7 +81,7 @@ function verifyIntake(
   const pageSet = new Set(digest.pages.map((p) => p.pageNumber));
   const evidencePages = proposal.evidencePages.filter((p) => pageSet.has(p));
   if (!evidencePages.length) {
-    throw new SemanticFailure("SEMANTIC_INVALID_OUTPUT");
+    throw new IndexingFailure("INDEX_INVALID_OUTPUT");
   }
 
   const tocPages = proposal.tocPages.filter((p) => pageSet.has(p));
@@ -107,7 +107,7 @@ function verifyIntake(
     if (matched) {
       verifiedFacts.push({ ...fact, page: matched.pageNumber });
     } else if (resolvedType === "CIRCULAR_OR_AMENDMENT") {
-      throw new SemanticFailure("SEMANTIC_INVALID_OUTPUT");
+      throw new IndexingFailure("INDEX_INVALID_OUTPUT");
     }
   }
 
@@ -134,13 +134,13 @@ function buildClassification(
     reason: correction
       ? "Document type confirmed by the workspace owner."
       : intake.reason,
-    evidenceUnitIds: intake.evidencePages,
+    evidencePages: intake.evidencePages,
     affectedTopics:
       documentType === "CIRCULAR_OR_AMENDMENT" ? intake.affectedTopics : [],
     facts:
       documentType === "CIRCULAR_OR_AMENDMENT"
         ? intake.amendmentFacts.map((fact) => ({
-            unit: fact.page,
+            page: fact.page,
             quote: fact.quote,
             kind: fact.kind,
           }))
@@ -154,10 +154,10 @@ function finalizeTocCategories(
   proposal: TocCategoriesProposal,
   resolved: ResolvedTocEntry[],
   ctx: ClassifiedContext,
-): ReviewDraft {
+): PolicyIndexDraft {
   const byIndex = new Map(resolved.map((entry) => [entry.index, entry]));
   const assigned = new Set<number>();
-  const sections: ReviewedSection[] = [];
+  const categories: IndexedCategory[] = [];
 
   for (const category of proposal.categories) {
     const owned = category.tocIndices
@@ -180,7 +180,7 @@ function finalizeTocCategories(
       merged,
       ctx.intake.tocPages,
     );
-    sections.push(
+    categories.push(
       makeCategory(
         category.title,
         merged,
@@ -194,7 +194,7 @@ function finalizeTocCategories(
 
   // Deterministically keep any TOC entries missed by grouping rather than losing pages silently.
   const missed = resolved.filter((entry) => !assigned.has(entry.index));
-  if (missed.length && sections.length < ctx.settings.sections) {
+  if (missed.length && categories.length < ctx.settings.sections) {
     const missedRanges = mergePageRanges(
       missed.map((entry) => ({
         startPage: entry.startPage,
@@ -202,7 +202,7 @@ function finalizeTocCategories(
       })),
       ctx.digest.pageCount,
     );
-    sections.push(
+    categories.push(
       makeCategory(
         missed.length === 1 ? missed[0].title : "Additional document sections",
         missedRanges,
@@ -214,7 +214,7 @@ function finalizeTocCategories(
     );
   }
 
-  sections.sort((a, b) => a.startPage - b.startPage || a.endPage - b.endPage);
+  categories.sort((a, b) => a.startPage - b.startPage || a.endPage - b.endPage);
   return {
     title: proposal.collectionTitle,
     description: proposal.collectionDescription || ctx.intake.description,
@@ -222,8 +222,8 @@ function finalizeTocCategories(
     pageCount: ctx.digest.pageCount,
     tocDetected: true,
     tocPages: ctx.intake.tocPages,
-    sections,
-    unresolved: uncoveredPagesOf(sections, ctx.digest.pageCount),
+    categories,
+    unassignedPages: uncoveredPagesOf(categories, ctx.digest.pageCount),
   };
 }
 
@@ -231,7 +231,7 @@ function finalizeHeadingCategories(
   proposal: HeadingCategoriesProposal,
   candidates: HeadingCandidate[],
   ctx: ClassifiedContext,
-): ReviewDraft {
+): PolicyIndexDraft {
   const byIndex = new Map(candidates.map((item) => [item.index, item]));
   const rawCategories = proposal.categories
     .map((cat) => {
@@ -259,7 +259,7 @@ function finalizeHeadingCategories(
     uniqueByStart.push(entry);
   }
 
-  const sections: ReviewedSection[] = uniqueByStart.map((entry, idx) => {
+  const categories: IndexedCategory[] = uniqueByStart.map((entry, idx) => {
     const nextStart = uniqueByStart[idx + 1]?.lowerBound;
     const upperBound = nextStart
       ? Math.max(entry.lowerBound, nextStart - 1)
@@ -285,8 +285,8 @@ function finalizeHeadingCategories(
     pageCount: ctx.digest.pageCount,
     tocDetected: false,
     tocPages: [],
-    sections,
-    unresolved: uncoveredPagesOf(sections, ctx.digest.pageCount),
+    categories,
+    unassignedPages: uncoveredPagesOf(categories, ctx.digest.pageCount),
   };
 }
 
@@ -304,7 +304,7 @@ export async function runIndexingWorkflow(
   checkpoint: CheckpointRunner,
   onStage: (stage: string, completed: number, total: number) => Promise<void>,
   onClassified: (classification: Classification, decision: DocumentType) => Promise<void>,
-): Promise<{ classification: Classification; decision: DocumentType; draft: ReviewDraft }> {
+): Promise<{ classification: Classification; decision: DocumentType; draft: PolicyIndexDraft }> {
   const classifyStep = RunnableLambda.from(
     async (input: WorkflowContext): Promise<ClassifiedContext> => {
       await onStage("CLASSIFYING_DOCUMENT", 0, 3);
@@ -351,7 +351,7 @@ export async function runIndexingWorkflow(
   );
 
   const tocBundleChain = RunnableLambda.from(
-    async (cctx: ClassifiedContext): Promise<ReviewDraft> => {
+    async (cctx: ClassifiedContext): Promise<PolicyIndexDraft> => {
       await onStage("CATEGORIZING_POLICIES", 2, 3);
       const tocInput = cctx.tocResolved.map((entry) => ({
         index: entry.index,
@@ -388,7 +388,7 @@ export async function runIndexingWorkflow(
               cat.tocIndices.some((idx) => !valid.has(idx)),
             )
           ) {
-            throw new SemanticFailure("SEMANTIC_INVALID_OUTPUT");
+            throw new IndexingFailure("INDEX_INVALID_OUTPUT");
           }
           return value;
         },
@@ -400,7 +400,7 @@ export async function runIndexingWorkflow(
   );
 
   const headingBundleChain = RunnableLambda.from(
-    async (cctx: ClassifiedContext): Promise<ReviewDraft> => {
+    async (cctx: ClassifiedContext): Promise<PolicyIndexDraft> => {
       await onStage("CATEGORIZING_POLICIES", 2, 3);
       const pool =
         cctx.digest.headings.length <= 280
@@ -423,8 +423,8 @@ export async function runIndexingWorkflow(
           strategy: "HEADINGS",
           pageCount: cctx.digest.pageCount,
           tocDetected: false,
-          sections: [fallback],
-          unresolved: [],
+          categories: [fallback],
+          unassignedPages: [],
         };
       }
 
@@ -456,7 +456,7 @@ export async function runIndexingWorkflow(
               cat.headingIndices.some((idx) => !valid.has(idx)),
             )
           ) {
-            throw new SemanticFailure("SEMANTIC_INVALID_OUTPUT");
+            throw new IndexingFailure("INDEX_INVALID_OUTPUT");
           }
           return value;
         },
@@ -468,10 +468,10 @@ export async function runIndexingWorkflow(
   );
 
   const standaloneChain = RunnableLambda.from(
-    async (cctx: ClassifiedContext): Promise<ReviewDraft> => {
+    async (cctx: ClassifiedContext): Promise<PolicyIndexDraft> => {
       await onStage("BUILDING_PREVIEW", 3, 3);
       const ranges = [{ startPage: 1, endPage: cctx.digest.pageCount }];
-      const section = makeCategory(
+      const category = makeCategory(
         cctx.intake.suggestedCategory ?? cctx.intake.title,
         ranges,
         headingsInRanges(cctx.digest, ranges),
@@ -485,14 +485,14 @@ export async function runIndexingWorkflow(
         pageCount: cctx.digest.pageCount,
         tocDetected: cctx.intake.hasToc,
         tocPages: cctx.intake.tocPages,
-        sections: [section],
-        unresolved: [],
+        categories: [category],
+        unassignedPages: [],
       };
     },
   );
 
   const otherChain = RunnableLambda.from(
-    async (cctx: ClassifiedContext): Promise<ReviewDraft> => {
+    async (cctx: ClassifiedContext): Promise<PolicyIndexDraft> => {
       await onStage("BUILDING_PREVIEW", 3, 3);
       return {
         title: cctx.intake.title,
@@ -501,13 +501,13 @@ export async function runIndexingWorkflow(
         pageCount: cctx.digest.pageCount,
         tocDetected: cctx.intake.hasToc,
         tocPages: cctx.intake.tocPages,
-        sections: [],
-        unresolved: [],
+        categories: [],
+        unassignedPages: [],
       };
     },
   );
 
-  const routeBranch = RunnableBranch.from<ClassifiedContext, ReviewDraft>([
+  const routeBranch = RunnableBranch.from<ClassifiedContext, PolicyIndexDraft>([
     [
       (cctx) =>
         cctx.decision === "POLICY_BUNDLE" && cctx.tocResolved.length > 0,
@@ -545,7 +545,7 @@ export function createCheckpointRunner(params: {
   env: Env;
   runId: string;
   workspaceId: string;
-  settings: SemanticSettings;
+  settings: IndexingSettings;
   signal: AbortSignal;
   assertActive: () => Promise<void>;
   findSaved: (where: {
@@ -601,7 +601,7 @@ export function createCheckpointRunner(params: {
         return validate(strictSchema.parse(coerceRaw(saved.result)));
       }
       if ((saved?.calls ?? 0) >= 2 + params.settings.repairs) {
-        throw new SemanticFailure("SEMANTIC_RETRY_LIMIT");
+        throw new IndexingFailure("INDEX_RETRY_LIMIT");
       }
       await params.reserveCall({ ...key, model });
       await params.assertActive();
@@ -626,8 +626,8 @@ export function createCheckpointRunner(params: {
         return res.result;
       } catch (error) {
         if (
-          !(error instanceof SemanticFailure) ||
-          error.code !== "SEMANTIC_INVALID_OUTPUT" ||
+          !(error instanceof IndexingFailure) ||
+          error.code !== "INDEX_INVALID_OUTPUT" ||
           (saved?.repairs ?? 0) >= params.settings.repairs
         ) {
           throw error;

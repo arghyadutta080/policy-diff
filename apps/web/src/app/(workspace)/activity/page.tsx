@@ -11,7 +11,7 @@ import {
   formatDateTime,
 } from "@/features/documents/status";
 import { api } from "@/lib/api";
-import { SemanticStatusBadge } from "@/features/documents/semantic-badge";
+import { IndexStatusBadge } from "@/features/documents/index-status-badge";
 
 type ActivityJob = ProcessingSummary & {
   extraction: {
@@ -87,18 +87,18 @@ export default function ActivityPage() {
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <Link
                     className="font-semibold text-slate-900 hover:text-blue-700 hover:underline truncate"
-                    href={`/documents/${job.documentId}${job.kind === "SEMANTIC" ? "/review" : ""}`}
+                    href={`/documents/${job.documentId}${job.kind === "POLICY_INDEX" ? "/review" : ""}`}
                   >
                     {job.extraction.document.originalName}
                   </Link>
                   <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                    {job.kind === "SEMANTIC"
-                      ? "Policy organization"
+                    {job.kind === "POLICY_INDEX"
+                      ? "Policy indexing"
                       : "PDF extraction"}
                   </span>
                 </div>
-                {job.kind === "SEMANTIC" ? (
-                  <SemanticStatusBadge value={job.stage} active={running} />
+                {job.kind === "POLICY_INDEX" ? (
+                  <IndexStatusBadge value={job.stage} active={running} />
                 ) : (
                   <StatusBadge
                     status={job.completedAt ? job.stage : job.status}
@@ -137,7 +137,7 @@ export default function ActivityPage() {
                 {job.totalUnits !== null && (
                   <p className="mb-0">
                     Progress: {job.completedUnits} / {job.totalUnits}{" "}
-                    {job.kind === "SEMANTIC" ? "windows" : "pages"}
+                    {job.kind === "POLICY_INDEX" ? "steps" : "pages"}
                   </p>
                 )}
                 {job.attemptCount > 1 && (

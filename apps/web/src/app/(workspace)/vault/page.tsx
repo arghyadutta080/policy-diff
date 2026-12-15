@@ -17,11 +17,11 @@ import type {
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { PolicyLibrary } from "@/features/documents/policy-library";
-import { SemanticStatusBadge } from "@/features/documents/semantic-badge";
+import { IndexStatusBadge } from "@/features/documents/index-status-badge";
 import {
-  isSemanticActive,
-  semanticAction,
-} from "@/features/documents/semantic-labels";
+  isPolicyIndexActive,
+  policyIndexAction,
+} from "@/features/documents/policy-index-labels";
 import {
   StatusBadge,
   formatDateTime,
@@ -55,7 +55,7 @@ export default function VaultPage() {
           isActive(file.status) ||
           file.reextracting ||
           file.status === "DELETION_PENDING" ||
-          isSemanticActive(file.semanticStatus),
+          isPolicyIndexActive(file.indexingStatus),
       );
       return hasWork ? 4000 : false;
     },
@@ -179,7 +179,7 @@ export default function VaultPage() {
       (file) =>
         isActive(file.status) ||
         file.reextracting ||
-        isSemanticActive(file.semanticStatus),
+        isPolicyIndexActive(file.indexingStatus),
     ) ?? false;
 
   return (
@@ -310,8 +310,8 @@ export default function VaultPage() {
                         Re-extracting PDF
                       </span>
                     )}
-                    {file.semanticStatus && (
-                      <SemanticStatusBadge value={file.semanticStatus} />
+                    {file.indexingStatus && (
+                      <IndexStatusBadge value={file.indexingStatus} />
                     )}
                   </div>
                   <p className="mb-0 text-xs text-slate-500">
@@ -361,7 +361,7 @@ export default function VaultPage() {
 
                     {["EXTRACTED", "NEEDS_REVIEW"].includes(file.status) && (
                       <Button size="sm" asChild><Link href={`/documents/${file.id}/review`}>
-                        {semanticAction(file.semanticStatus)}
+                        {policyIndexAction(file.indexingStatus)}
                       </Link></Button>
                     )}
                     {["UNSUPPORTED_SCAN", "DUPLICATE"].includes(

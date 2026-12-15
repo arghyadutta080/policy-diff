@@ -7,13 +7,13 @@ import { logger } from "../../infrastructure/logger.js";
 import { storageAdapter } from "../../infrastructure/storage.js";
 import { processDocument, type ProcessingPayload } from "./processing.js";
 import {
-  lockSemanticSource,
-  processSemantic,
-  type SemanticPayload,
-} from "../semantic/worker.js";
+  lockIndexingSource,
+  processPolicyIndex,
+  type PolicyIndexPayload,
+} from "../policy-index/worker.js";
 
 const queueName = "document-extraction";
-type QueuePayload = ProcessingPayload | SemanticPayload;
+type QueuePayload = ProcessingPayload | PolicyIndexPayload;
 
 export function documentQueue(env: Env, db: Database) {
   const producer = new Redis(env.REDIS_URL, {
@@ -59,7 +59,7 @@ export function documentQueue(env: Env, db: Database) {
       queueName,
       (job) =>
         "runId" in job.data
-          ? processSemantic(db, env, job.data)
+          ? processPolicyIndex(db, env, job.data)
           : processDocument(db, env, job.data),
       {
         connection: consumer,
@@ -125,9 +125,9 @@ export function documentQueue(env: Env, db: Database) {
         (!existing && job.attemptCount >= job.maxAttempts)
       ) {
         await db.$transaction(async (tx) => {
-          if (job.kind === "SEMANTIC" && job.semanticRunId) {
+          if (job.kind === "POLICY_INDEX" && job.policyIndexRunId) {
             if (
-              !(await lockSemanticSource(tx, job.documentId, job.workspaceId))
+              !(await lockIndexingSource(tx, job.documentId, job.workspaceId))
             )
               return;
             const changed = await tx.processingJob.updateMany({
@@ -138,18 +138,18 @@ export function documentQueue(env: Env, db: Database) {
               },
               data: {
                 status: "FAILED",
-                stage: "SEMANTIC_FAILED",
+                stage: "INDEX_FAILED",
                 claim: null,
                 completedAt: new Date(),
-                errorCode: "SEMANTIC_INTERRUPTED",
+                errorCode: "INDEX_INTERRUPTED",
                 errorMessage:
-                  "Policy organization was interrupted. Retry the document.",
+                  "Policy indexing was interrupted. Retry the document.",
               },
             });
             if (changed.count)
-              await tx.segmentationRun.updateMany({
+              await tx.policyIndexRun.updateMany({
                 where: {
-                  id: job.semanticRunId,
+                  id: job.policyIndexRunId,
                   workspaceId: job.workspaceId,
                   status: { in: ["QUEUED", "RUNNING"] },
                 },
@@ -212,15 +212,15 @@ export function documentQueue(env: Env, db: Database) {
           jobId: job.id,
           workspaceId: job.workspaceId,
           documentId: job.documentId,
-        };
-        const data = job.semanticRunId
-          ? { ...ids, runId: job.semanticRunId }
+        }
+        const data = job.policyIndexRunId
+          ? { ...ids, runId: job.policyIndexRunId }
           : job.extractionId
             ? { ...ids, extractionGenerationId: job.extractionId }
             : null;
         if (!data) continue;
         await queue.add(
-          job.kind === "SEMANTIC" ? "organize" : "extract",
+          job.kind === "POLICY_INDEX" ? "index" : "extract",
           data,
           {
             jobId: job.id,

@@ -6,9 +6,9 @@ import { modelFactory, transientRetry } from "../../infrastructure/ai.js";
 import type { Env } from "../../config/env.js";
 
 export const promptVersion = "policy-index-v2";
-export const unitVersion = "page-ranges-v2";
+export const indexVersion = "page-ranges-v2";
 
-export class SemanticFailure extends Error {
+export class IndexingFailure extends Error {
   constructor(
     readonly code: string,
     readonly retryable = false,
@@ -24,7 +24,7 @@ export const settingsSchema = z.object({
   repairs: z.number().int().min(0).max(2),
   sections: z.number().int().min(1).max(50),
 });
-export type SemanticSettings = z.infer<typeof settingsSchema>;
+export type IndexingSettings = z.infer<typeof settingsSchema>;
 
 const pageNumber = z.number().int().min(1).max(1000);
 const label = z.string().trim().min(1).max(160);
@@ -311,7 +311,7 @@ export async function invokeLangChainStructured<T extends Record<string, unknown
   params: {
     task: "classification" | "segmentation";
     model: string;
-    settings: SemanticSettings;
+    settings: IndexingSettings;
     systemPrompt: string;
     humanInput: unknown;
     wireSchema: z.ZodTypeAny;
@@ -365,7 +365,7 @@ export async function invokeLangChainStructured<T extends Record<string, unknown
       typeof count.totalTokens !== "number" ||
       count.totalTokens > settings.input - 800
     ) {
-      throw new SemanticFailure("SEMANTIC_INPUT_LIMIT");
+      throw new IndexingFailure("INDEX_INPUT_LIMIT");
     }
 
     const runnable = promptTemplate.pipe(
@@ -387,7 +387,7 @@ export async function invokeLangChainStructured<T extends Record<string, unknown
     };
 
     const parsed = strictSchema.safeParse(coerceRaw(response.parsed));
-    if (!parsed.success) throw new SemanticFailure("SEMANTIC_INVALID_OUTPUT");
+    if (!parsed.success) throw new IndexingFailure("INDEX_INVALID_OUTPUT");
 
     const verified = validate(parsed.data);
     const usage = response.raw?.usage_metadata;
@@ -411,7 +411,7 @@ export async function invokeLangChainStructured<T extends Record<string, unknown
         : null,
     };
   } catch (error) {
-    if (error instanceof SemanticFailure) throw error;
+    if (error instanceof IndexingFailure) throw error;
     const value = error as
       | {
           status?: unknown;
@@ -426,11 +426,11 @@ export async function invokeLangChainStructured<T extends Record<string, unknown
         value?.cause?.statusCode,
     );
     if ([400, 401, 403, 404].includes(status)) {
-      throw new SemanticFailure("SEMANTIC_MODEL_UNAVAILABLE");
+      throw new IndexingFailure("INDEX_MODEL_UNAVAILABLE");
     }
     if (status === 422) {
-      throw new SemanticFailure("SEMANTIC_INVALID_OUTPUT");
+      throw new IndexingFailure("INDEX_INVALID_OUTPUT");
     }
-    throw new SemanticFailure("SEMANTIC_PROVIDER_UNAVAILABLE", true);
+    throw new IndexingFailure("INDEX_PROVIDER_UNAVAILABLE", true);
   }
 }

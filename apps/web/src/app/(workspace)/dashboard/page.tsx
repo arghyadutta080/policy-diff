@@ -10,7 +10,7 @@ import {
   formatDateTime,
   formatFileSize,
 } from "@/features/documents/status";
-import { SemanticStatusBadge } from "@/features/documents/semantic-badge";
+import { IndexStatusBadge } from "@/features/documents/index-status-badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 
@@ -140,8 +140,8 @@ export default function Dashboard() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={doc.status} />
-                  {doc.semanticStatus && (
-                    <SemanticStatusBadge value={doc.semanticStatus} />
+                  {doc.indexingStatus && (
+                    <IndexStatusBadge value={doc.indexingStatus} />
                   )}
                 </div>
               </li>

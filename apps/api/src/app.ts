@@ -14,8 +14,8 @@ import { authRoutes } from "./modules/auth/routes.js";
 import { workspaceRoutes } from "./modules/workspaces/routes.js";
 import { filesService } from "./modules/files/service.js";
 import { filesRoutes, jobRoutes } from "./modules/files/routes.js";
-import { semanticRoutes } from "./modules/semantic/routes.js";
-import { semanticService } from "./modules/semantic/service.js";
+import { policyIndexRoutes } from "./modules/policy-index/routes.js";
+import { policyIndexService } from "./modules/policy-index/service.js";
 
 export function createApp(
   env: Env,
@@ -80,7 +80,7 @@ export function createApp(
   app.use("/api/workspaces", workspaceRoutes(auth));
   app.use("/api/files", filesRoutes(auth, filesSvc));
   app.use("/api/jobs", jobRoutes(auth, filesSvc));
-  app.use("/api/semantic", semanticRoutes(auth, semanticService(auth.repo, db, env, dispatch)));
+  app.use("/api/policy-index", policyIndexRoutes(auth, policyIndexService(auth.repo, db, env, dispatch)));
 
   app.use((_req, _res, next) =>
     next(new HttpError(404, "NOT_FOUND", "Route not found.")),

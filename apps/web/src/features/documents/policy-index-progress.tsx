@@ -11,9 +11,9 @@ import {
 } from "lucide-react";
 import type { DocumentType } from "@policydiff/contracts";
 import { Button } from "@/components/ui/button";
-import { documentTypes } from "@/features/documents/semantic-labels";
+import { documentTypes } from "@/features/documents/policy-index-labels";
 
-export type SemanticJobProgress = {
+export type PolicyIndexJobProgress = {
   id: string;
   stage: string;
   status: string;
@@ -39,11 +39,9 @@ const STAGE_ORDER: Record<string, number> = {
   QUEUE: 0,
   PREPARING_INPUT: 1,
   CLASSIFYING_DOCUMENT: 2,
-  SEMANTIC_RETRY_WAIT: 2,
+  INDEX_RETRY_WAIT: 2,
   DETECTING_INDEX: 3,
-  ROUTING_DOCUMENT: 3,
   CATEGORIZING_POLICIES: 4,
-  SEGMENTING: 4,
   BUILDING_PREVIEW: 5,
   AWAITING_REVIEW: 6,
 };
@@ -68,7 +66,7 @@ function liveHeadline(
       return "Scanning published PDF pages, filtering repeating headers, and collecting headings.";
     case "CLASSIFYING_DOCUMENT":
       return "Inspecting leading pages with LangChain + Gemini to identify policy type & Table of Contents.";
-    case "SEMANTIC_RETRY_WAIT":
+    case "INDEX_RETRY_WAIT":
       return `Waiting to retry attempt ${Math.min(maxAttempts, attemptCount + 1)} of ${maxAttempts}; saved checkpoints remain intact.`;
     case "DETECTING_INDEX":
       return "Verifying Table of Contents page offsets against extracted PDF pages.";
@@ -82,7 +80,7 @@ function liveHeadline(
 }
 
 function buildSteps(
-  job: SemanticJobProgress,
+  job: PolicyIndexJobProgress,
   prepared: boolean,
   decision: DocumentType | null,
 ): PipelineStep[] {
@@ -147,14 +145,14 @@ function buildSteps(
   ];
 }
 
-export function SemanticProgress({
+export function PolicyIndexProgress({
   job,
   prepared,
   decision,
   busy,
   onCancel,
 }: {
-  job: SemanticJobProgress;
+  job: PolicyIndexJobProgress;
   prepared: boolean;
   decision: DocumentType | null;
   busy: boolean;
@@ -178,8 +176,7 @@ export function SemanticProgress({
   const order = STAGE_ORDER[job.stage] ?? 0;
   const progressPercent = Math.min(100, Math.round((order / 5) * 100));
   const steps = buildSteps(job, prepared, decision);
-  const retrying =
-    job.stage === "SEMANTIC_RETRY_WAIT" || job.attemptCount > 1;
+  const retrying = job.stage === "INDEX_RETRY_WAIT" || job.attemptCount > 1;
 
   return (
     <div className="mt-4 rounded-xl border border-blue-200 bg-slate-50/70 p-4 space-y-4">

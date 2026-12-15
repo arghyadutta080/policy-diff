@@ -1,20 +1,19 @@
 import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import { z } from "zod";
 import {
   documentIdSchema,
   pageOffsetSchema,
-  semanticStartSchema,
-  semanticEditSchema,
-  semanticApproveSchema,
+  policyIndexApproveSchema,
+  policyIndexEditSchema,
+  policyIndexStartSchema,
 } from "@policydiff/contracts";
 import { requireAuth } from "../../middleware/auth.js";
 import type { AuthService } from "../auth/service.js";
-import type { semanticService } from "./service.js";
+import type { policyIndexService } from "./service.js";
 
-export function semanticRoutes(
+export function policyIndexRoutes(
   auth: AuthService,
-  service: ReturnType<typeof semanticService>,
+  service: ReturnType<typeof policyIndexService>,
 ) {
   const router = Router();
   router.use(requireAuth(auth));
@@ -28,7 +27,7 @@ export function semanticRoutes(
       response.status(429).json({
         error: {
           code: "RATE_LIMITED",
-          message: "Too many organization requests. Please wait a moment.",
+          message: "Too many indexing requests. Please wait a moment.",
           requestId: response.locals.requestId,
         },
       }),
@@ -56,57 +55,45 @@ export function semanticRoutes(
         await service.start(
           res.locals.session.userId,
           documentIdSchema.parse(req.params.id),
-          semanticStartSchema.parse(req.body),
+          policyIndexStartSchema.parse(req.body),
         ),
       );
   });
-  router.post("/documents/:id/runs/:run/cancel", limited, async (req, res) => {
-    await service.cancel(
-      res.locals.session.userId,
-      documentIdSchema.parse(req.params.id),
-      documentIdSchema.parse(req.params.run),
-    );
-    res.status(204).end();
-  });
-  router.get("/documents/:id/runs/:run/units", async (req, res) => {
-    res.json(
-      await service.units(
+  router.post(
+    "/documents/:id/runs/:run/cancel",
+    limited,
+    async (req, res) => {
+      await service.cancel(
         res.locals.session.userId,
         documentIdSchema.parse(req.params.id),
         documentIdSchema.parse(req.params.run),
-        pageOffsetSchema.parse(req.query.after ?? 0),
-      ),
-    );
-  });
-  router.get("/documents/:id/runs/:run/units/:ordinal", async (req, res) => {
-    res.json(
-      await service.evidence(
-        res.locals.session.userId,
-        documentIdSchema.parse(req.params.id),
-        documentIdSchema.parse(req.params.run),
-        z.coerce.number().int().min(1).max(20000).parse(req.params.ordinal),
-      ),
-    );
-  });
+      );
+      res.status(204).end();
+    },
+  );
   router.patch("/documents/:id/runs/:run/draft", limited, async (req, res) => {
     res.json(
       await service.edit(
         res.locals.session.userId,
         documentIdSchema.parse(req.params.id),
         documentIdSchema.parse(req.params.run),
-        semanticEditSchema.parse(req.body),
+        policyIndexEditSchema.parse(req.body),
       ),
     );
   });
-  router.post("/documents/:id/runs/:run/approve", limited, async (req, res) => {
-    res.json(
-      await service.approve(
-        res.locals.session.userId,
-        documentIdSchema.parse(req.params.id),
-        documentIdSchema.parse(req.params.run),
-        semanticApproveSchema.parse(req.body),
-      ),
-    );
-  });
+  router.post(
+    "/documents/:id/runs/:run/approve",
+    limited,
+    async (req, res) => {
+      res.json(
+        await service.approve(
+          res.locals.session.userId,
+          documentIdSchema.parse(req.params.id),
+          documentIdSchema.parse(req.params.run),
+          policyIndexApproveSchema.parse(req.body),
+        ),
+      );
+    },
+  );
   return router;
 }

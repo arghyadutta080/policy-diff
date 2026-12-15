@@ -13,8 +13,8 @@ import {
 } from "lucide-react";
 import type {
   DraftEdit,
-  ReviewDraft,
-  ReviewedSection,
+  IndexedCategory,
+  PolicyIndexDraft,
 } from "@policydiff/contracts";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,32 +26,32 @@ const inputClass =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 
 function CategoryEditForm({
-  section,
+  category,
   pageCount,
   disabled,
   save,
   onDirtyChange,
 }: {
-  section: ReviewedSection;
+  category: IndexedCategory;
   pageCount: number;
   disabled: boolean;
   save: (edit: DraftEdit) => Promise<boolean>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
-  const [title, setTitle] = useState(section.title);
-  const [topic, setTopic] = useState(section.canonicalTopic);
-  const [description, setDescription] = useState(section.description);
-  const [startPage, setStartPage] = useState(String(section.startPage));
-  const [endPage, setEndPage] = useState(String(section.endPage));
+  const [title, setTitle] = useState(category.title);
+  const [topic, setTopic] = useState(category.canonicalTopic);
+  const [description, setDescription] = useState(category.description);
+  const [startPage, setStartPage] = useState(String(category.startPage));
+  const [endPage, setEndPage] = useState(String(category.endPage));
 
   const parsedStart = Number(startPage);
   const parsedEnd = Number(endPage);
   const boundsChanged =
-    parsedStart !== section.startPage || parsedEnd !== section.endPage;
+    parsedStart !== category.startPage || parsedEnd !== category.endPage;
   const isDirty =
-    title !== section.title ||
-    topic !== section.canonicalTopic ||
-    description !== section.description ||
+    title !== category.title ||
+    topic !== category.canonicalTopic ||
+    description !== category.description ||
     boundsChanged;
 
   useEffect(() => {
@@ -63,7 +63,7 @@ function CategoryEditForm({
     event.preventDefault();
     void save({
       type: "rename",
-      sectionId: section.id,
+      categoryId: category.id,
       title,
       topic,
       description,
@@ -155,7 +155,7 @@ function CategoryEditForm({
   );
 }
 
-export function SemanticEditor({
+export function PolicyCategoryEditor({
   draft,
   version,
   pageCount,
@@ -168,7 +168,7 @@ export function SemanticEditor({
   onSelectPage,
   edit,
 }: {
-  draft: ReviewDraft;
+  draft: PolicyIndexDraft;
   version: number;
   pageCount: number;
   editable: boolean;
@@ -176,7 +176,7 @@ export function SemanticEditor({
   standalone: boolean;
   busy: boolean;
   selectedId: string | null;
-  onSelectCategory: (sectionId: string) => void;
+  onSelectCategory: (categoryId: string) => void;
   onSelectPage: (page: number) => void;
   edit: (operation: DraftEdit) => Promise<boolean>;
 }) {
@@ -196,7 +196,9 @@ export function SemanticEditor({
   const [dirtyForm, setDirtyForm] = useState(false);
 
   const selected =
-    draft.sections.find((s) => s.id === selectedId) ?? draft.sections[0] ?? null;
+    draft.categories.find((c) => c.id === selectedId) ??
+    draft.categories[0] ??
+    null;
 
   useEffect(() => {
     if (!dirtyForm) return;
@@ -231,8 +233,8 @@ export function SemanticEditor({
               {pageCount} pages
             </span>
             <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
-              {draft.sections.length} categor
-              {draft.sections.length === 1 ? "y" : "ies"}
+              {draft.categories.length} categor
+              {draft.categories.length === 1 ? "y" : "ies"}
             </span>
           </div>
           {strategyLabel && (
@@ -373,14 +375,14 @@ export function SemanticEditor({
       )}
 
       <div className="space-y-2.5">
-        {draft.sections.map((section) => {
-          const isSelected = selected?.id === section.id;
-          const ranges = section.pageRanges.length
-            ? section.pageRanges
-            : [{ startPage: section.startPage, endPage: section.endPage }];
+        {draft.categories.map((category) => {
+          const isSelected = selected?.id === category.id;
+          const ranges = category.pageRanges.length
+            ? category.pageRanges
+            : [{ startPage: category.startPage, endPage: category.endPage }];
           return (
             <article
-              key={section.id}
+              key={category.id}
               className={`rounded-xl border transition-all ${
                 isSelected
                   ? "border-blue-500 bg-blue-50/25 shadow-xs"
@@ -390,20 +392,20 @@ export function SemanticEditor({
               <button
                 type="button"
                 className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
-                onClick={() => onSelectCategory(section.id)}
+                onClick={() => onSelectCategory(category.id)}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span className="text-sm font-semibold text-slate-900">
-                      {section.title}
+                      {category.title}
                     </span>
                     <span className="text-xs font-medium text-slate-500">
                       {formatPageRanges(ranges)}
                     </span>
                   </div>
-                  {section.description && (
+                  {category.description && (
                     <p className="mt-1 mb-0 text-xs leading-relaxed text-slate-600 line-clamp-2">
-                      {section.description}
+                      {category.description}
                     </p>
                   )}
                 </div>
@@ -426,14 +428,14 @@ export function SemanticEditor({
 
               {isSelected && (
                 <div className="border-t border-slate-200/80 bg-white/80 px-4 py-3 rounded-b-xl space-y-3">
-                  {section.headings.length > 0 && (
+                  {category.headings.length > 0 && (
                     <div>
                       <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                         <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                         Detected sections in {formatPageRanges(ranges, false)}
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {section.headings.map((heading, index) => (
+                        {category.headings.map((heading, index) => (
                           <button
                             key={`${heading.pageNumber}-${heading.title}-${index}`}
                             type="button"
@@ -464,7 +466,7 @@ export function SemanticEditor({
                             : "Adjust bounds & title"}
                         </Button>
 
-                        {!standalone && draft.sections.length > 1 && (
+                        {!standalone && draft.categories.length > 1 && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -472,7 +474,7 @@ export function SemanticEditor({
                             onClick={() =>
                               void edit({
                                 type: "remove",
-                                sectionId: section.id,
+                                categoryId: category.id,
                               })
                             }
                           >
@@ -485,67 +487,75 @@ export function SemanticEditor({
                       {editingCategory && (
                         <>
                           <CategoryEditForm
-                            key={`${section.id}-${version}`}
-                            section={section}
+                            key={`${category.id}-${version}`}
+                            category={category}
                             pageCount={pageCount}
                             disabled={busy}
                             save={edit}
                             onDirtyChange={setDirtyForm}
                           />
 
-                          {!standalone && section.endPage > section.startPage && (
-                            <form
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                void edit({
-                                  type: "split",
-                                  sectionId: section.id,
-                                  title: splitTitle,
-                                  splitPage: Number(splitPage),
-                                }).then((ok) => {
-                                  if (ok) {
-                                    setSplitTitle("");
-                                    setSplitPage("");
-                                  }
-                                });
-                              }}
-                              className="mt-3 grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-[1fr_130px_auto] items-end"
-                            >
-                              <label className="mb-0 text-xs font-medium text-slate-700">
-                                Split category name
-                                <input
-                                  className={`${inputClass} mt-1`}
-                                  placeholder="New policy title"
-                                  maxLength={160}
-                                  required
-                                  value={splitTitle}
-                                  onChange={(event) =>
-                                    setSplitTitle(event.target.value)
-                                  }
-                                />
-                              </label>
-                              <label className="mb-0 text-xs font-medium text-slate-700">
-                                Starts on page
-                                <input
-                                  type="number"
-                                  min={section.startPage + 1}
-                                  max={section.endPage}
-                                  required
-                                  className={`${inputClass} mt-1`}
-                                  value={splitPage}
-                                  onChange={(event) =>
-                                    setSplitPage(event.target.value)
-                                  }
-                                />
-                              </label>
-                              <Button size="sm" variant="outline" disabled={busy}>
-                                <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
-                                Split
-                              </Button>
-                            </form>
-                          )}
+                          {!standalone &&
+                            category.endPage > category.startPage && (
+                              <form
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void edit({
+                                    type: "split",
+                                    categoryId: category.id,
+                                    title: splitTitle,
+                                    splitPage: Number(splitPage),
+                                  }).then((ok) => {
+                                    if (ok) {
+                                      setSplitTitle("");
+                                      setSplitPage("");
+                                    }
+                                  });
+                                }}
+                                className="mt-3 grid gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-[1fr_130px_auto] items-end"
+                              >
+                                <label className="mb-0 text-xs font-medium text-slate-700">
+                                  Split category name
+                                  <input
+                                    className={`${inputClass} mt-1`}
+                                    placeholder="New policy title"
+                                    maxLength={160}
+                                    required
+                                    value={splitTitle}
+                                    onChange={(event) =>
+                                      setSplitTitle(event.target.value)
+                                    }
+                                  />
+                                </label>
+                                <label className="mb-0 text-xs font-medium text-slate-700">
+                                  Starts on page
+                                  <input
+                                    type="number"
+                                    min={category.startPage + 1}
+                                    max={category.endPage}
+                                    required
+                                    className={`${inputClass} mt-1`}
+                                    value={splitPage}
+                                    onChange={(event) =>
+                                      setSplitPage(event.target.value)
+                                    }
+                                  />
+                                </label>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={busy}
+                                >
+                                  <Scissors
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  Split
+                                </Button>
+                              </form>
+                            )}
 
-                          {!standalone && draft.sections.length > 1 && (
+                          {!standalone && draft.categories.length > 1 && (
                             <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
                               <label className="mb-0 flex-1 min-w-[200px] text-xs font-medium text-slate-700">
                                 Merge into another category
@@ -557,11 +567,13 @@ export function SemanticEditor({
                                   }
                                 >
                                   <option value="">Choose category…</option>
-                                  {draft.sections
-                                    .filter((entry) => entry.id !== section.id)
+                                  {draft.categories
+                                    .filter((entry) => entry.id !== category.id)
                                     .map((entry) => (
                                       <option key={entry.id} value={entry.id}>
-                                        {entry.title} ({formatPageRanges(entry.pageRanges, false)})
+                                        {entry.title} (
+                                        {formatPageRanges(entry.pageRanges, false)}
+                                        )
                                       </option>
                                     ))}
                                 </select>
@@ -573,8 +585,8 @@ export function SemanticEditor({
                                 onClick={() =>
                                   void edit({
                                     type: "merge",
-                                    sectionId: mergeTarget,
-                                    targetId: section.id,
+                                    categoryId: mergeTarget,
+                                    targetId: category.id,
                                   }).then((ok) => {
                                     if (ok) setMergeTarget("");
                                   })
@@ -595,12 +607,12 @@ export function SemanticEditor({
         })}
       </div>
 
-      {draft.unresolved.length > 0 && (
+      {draft.unassignedPages.length > 0 && (
         <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
           <span className="font-semibold text-slate-800">
             Front matter or ungrouped pages:
           </span>{" "}
-          {formatPageNumbers(draft.unresolved)}
+          {formatPageNumbers(draft.unassignedPages)}
         </div>
       )}
     </section>

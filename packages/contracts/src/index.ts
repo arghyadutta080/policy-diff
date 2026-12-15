@@ -1,5 +1,5 @@
 import { z } from "zod";
-export * from "./semantic";
+export * from "./policy-index";
 
 export const googleCredentialSchema = z
   .object({ credential: z.string().min(1).max(10000) })
@@ -96,7 +96,7 @@ export interface Workspace {
 }
 
 export interface SourceDocumentSummary {
-  semanticStatus?: string | null;
+  indexingStatus?: string | null;
   reextracting?: boolean;
   id: string;
   name: string;

@@ -15,7 +15,7 @@ export function PolicyLibrary() {
   const library = useQuery({
     queryKey: ["policy-library", offset],
     queryFn: ({ signal }) =>
-      api<Library>(`/semantic/library?offset=${offset}`, { signal }),
+      api<Library>(`/policy-index/library?offset=${offset}`, { signal }),
   });
 
   const normalized = query.trim().toLowerCase();
@@ -24,7 +24,7 @@ export function PolicyLibrary() {
     return (
       col.title.toLowerCase().includes(normalized) ||
       col.documentName.toLowerCase().includes(normalized) ||
-      col.sections.some((sec) => sec.title.toLowerCase().includes(normalized))
+      col.categories.some((cat) => cat.title.toLowerCase().includes(normalized))
     );
   });
 
@@ -91,14 +91,14 @@ export function PolicyLibrary() {
 
       <div className="space-y-5">
         {collections.map((collection) => {
-          const matchingSections = normalized
-            ? collection.sections.filter(
-                (sec) =>
-                  sec.title.toLowerCase().includes(normalized) ||
+          const matchingCategories = normalized
+            ? collection.categories.filter(
+                (cat) =>
+                  cat.title.toLowerCase().includes(normalized) ||
                   collection.title.toLowerCase().includes(normalized) ||
                   collection.documentName.toLowerCase().includes(normalized),
               )
-            : collection.sections;
+            : collection.categories;
 
           return (
             <article
@@ -115,8 +115,8 @@ export function PolicyLibrary() {
                   </span>
                 )}
                 <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
-                  {collection.sections.length} categor
-                  {collection.sections.length === 1 ? "y" : "ies"}
+                  {collection.categories.length} categor
+                  {collection.categories.length === 1 ? "y" : "ies"}
                 </span>
               </div>
 
@@ -131,31 +131,31 @@ export function PolicyLibrary() {
               </p>
 
               <div className="space-y-2.5">
-                {matchingSections.map((section) => (
+                {matchingCategories.map((category) => (
                   <Link
-                    key={section.id}
-                    href={`/documents/${collection.documentId}/review?section=${section.id}`}
+                    key={category.id}
+                    href={`/documents/${collection.documentId}/review?category=${category.id}`}
                     className="grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.4fr)_minmax(150px,1fr)_auto] items-center gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3.5 transition-colors hover:border-blue-300 hover:bg-blue-50/40"
                   >
                     <div className="min-w-0">
                       <span className="block truncate text-sm font-semibold text-slate-900">
-                        {section.title}
+                        {category.title}
                       </span>
-                      {section.headingsCount > 0 && (
+                      {category.headingsCount > 0 && (
                         <span className="mt-0.5 block text-[11px] text-slate-500">
-                          {section.headingsCount} detected heading
-                          {section.headingsCount === 1 ? "" : "s"}
+                          {category.headingsCount} detected heading
+                          {category.headingsCount === 1 ? "" : "s"}
                         </span>
                       )}
                     </div>
                     <span className="hidden sm:block text-xs font-medium text-slate-500">
-                      {formatPageRanges(section.pageRanges)}
+                      {formatPageRanges(category.pageRanges)}
                     </span>
                     <span className="text-xs font-semibold text-blue-600">
                       Indexed
                     </span>
                     <span className="col-span-2 sm:hidden text-xs font-medium text-slate-500">
-                      {formatPageRanges(section.pageRanges)}
+                      {formatPageRanges(category.pageRanges)}
                     </span>
                   </Link>
                 ))}

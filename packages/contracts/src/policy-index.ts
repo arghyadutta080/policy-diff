@@ -8,8 +8,10 @@ export const documentTypeSchema = z.enum([
   "UNCERTAIN",
 ]);
 export type DocumentType = z.infer<typeof documentTypeSchema>;
+
 export const consentVersion = "gemini-extracted-text-v1";
-export const semanticStartSchema = z
+
+export const policyIndexStartSchema = z
   .object({
     consent: z.literal(consentVersion),
     previousRunId: z.uuid().optional(),
@@ -19,6 +21,7 @@ export const semanticStartSchema = z
   .strict();
 
 const pageBound = z.number().int().min(1).max(1000);
+
 export const pageRangeSchema = z
   .object({ startPage: pageBound, endPage: pageBound })
   .strict()
@@ -28,11 +31,11 @@ export const pageRangeSchema = z
 export type PageRange = z.infer<typeof pageRangeSchema>;
 
 const version = z.number().int().positive();
-const sectionId = z.uuid();
+const categoryId = z.uuid();
 const text = z.string().trim().min(1).max(160);
 const description = z.string().trim().max(600);
 
-export const semanticEditSchema = z
+export const policyIndexEditSchema = z
   .object({
     version,
     edit: z.discriminatedUnion("type", [
@@ -42,7 +45,7 @@ export const semanticEditSchema = z
       z
         .object({
           type: z.literal("rename"),
-          sectionId,
+          categoryId,
           title: text,
           topic: text,
           description,
@@ -50,12 +53,12 @@ export const semanticEditSchema = z
         })
         .strict(),
       z
-        .object({ type: z.literal("merge"), sectionId, targetId: sectionId })
+        .object({ type: z.literal("merge"), categoryId, targetId: categoryId })
         .strict(),
       z
         .object({
           type: z.literal("split"),
-          sectionId,
+          categoryId,
           title: text,
           splitPage: pageBound,
         })
@@ -71,15 +74,16 @@ export const semanticEditSchema = z
         .refine((value) => value.startPage <= value.endPage, {
           message: "Start page cannot exceed end page.",
         }),
-      z.object({ type: z.literal("remove"), sectionId }).strict(),
+      z.object({ type: z.literal("remove"), categoryId }).strict(),
     ]),
   })
   .strict();
 
-export const semanticApproveSchema = z
+export const policyIndexApproveSchema = z
   .object({ version, acknowledgeUnresolved: z.boolean().default(false) })
   .strict();
-export type DraftEdit = z.infer<typeof semanticEditSchema>["edit"];
+
+export type DraftEdit = z.infer<typeof policyIndexEditSchema>["edit"];
 
 export type CategoryHeading = {
   title: string;
@@ -88,7 +92,7 @@ export type CategoryHeading = {
 };
 
 export type EvidenceFact = {
-  unit: number;
+  page: number;
   quote: string;
   kind: "effective_date" | "reference" | "topic";
 };
@@ -98,14 +102,14 @@ export type Classification = {
   suggestedCollectionName: string | null;
   suggestedCategory: string | null;
   reason: string;
-  evidenceUnitIds: number[];
+  evidencePages: number[];
   affectedTopics: string[];
   facts: EvidenceFact[];
   reviewRequired: boolean;
   reviewReasons: string[];
 };
 
-export type ReviewedSection = {
+export type IndexedCategory = {
   id: string;
   title: string;
   canonicalTopic: string;
@@ -114,39 +118,23 @@ export type ReviewedSection = {
   endPage: number;
   pageRanges: PageRange[];
   headings: CategoryHeading[];
-  primary: number[];
-  shared: number[];
   reviewReasons: string[];
-  dependencies: {
-    targetId: string;
-    supportingOrdinals: number[];
-    reason: string;
-  }[];
 };
 
 export type IndexStrategy = "TOC" | "HEADINGS" | "STANDALONE" | "OTHER";
 
-export type ReviewDraft = {
+export type PolicyIndexDraft = {
   title: string;
   description: string;
   strategy?: IndexStrategy;
   pageCount?: number;
   tocDetected?: boolean;
   tocPages?: number[];
-  sections: ReviewedSection[];
-  unresolved: number[];
+  categories: IndexedCategory[];
+  unassignedPages: number[];
 };
 
-export type SemanticUnitSummary = {
-  ordinal: number;
-  kind: string;
-  text: string;
-  firstPage: number;
-  lastPage: number;
-  warnings: string[];
-};
-
-export type SemanticQuality = {
+export type IndexingQuality = {
   missingText: boolean;
   missingGeometry: boolean;
   truncated: boolean;
@@ -161,7 +149,7 @@ export type PolicyLibrary = {
     pageCount: number | null;
     title: string;
     description: string;
-    sections: {
+    categories: {
       id: string;
       title: string;
       description: string;

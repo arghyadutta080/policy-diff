@@ -2,13 +2,12 @@ import type { Database, Prisma } from "@policydiff/database";
 import {
   consentVersion,
   type Classification,
+  type IndexingQuality,
   type PageRange,
-  type ReviewDraft,
-  type SemanticQuality,
-  type semanticApproveSchema,
-  type semanticEditSchema,
-  type semanticStartSchema,
-  type SourceItem,
+  type PolicyIndexDraft,
+  type policyIndexApproveSchema,
+  type policyIndexEditSchema,
+  type policyIndexStartSchema,
 } from "@policydiff/contracts";
 import type { z } from "zod";
 import type { Env } from "../../config/env.js";
@@ -16,27 +15,25 @@ import { HttpError } from "../../lib/http-error.js";
 import type { AuthRepository } from "../auth/repository.js";
 import { loadDocumentDigest } from "./digest.js";
 import { editCategoryDraft, normalizeDraft } from "./draft.js";
-import { promptVersion, settingsSchema } from "./model.js";
-import { lockSemanticSource, semanticSourceStatuses } from "./worker.js";
+import { indexVersion, promptVersion, settingsSchema } from "./model.js";
+import { indexSourceStatuses, lockIndexingSource } from "./worker.js";
 
-type StartRequest = z.infer<typeof semanticStartSchema>;
-type EditRequest = z.infer<typeof semanticEditSchema>;
-type ApprovalRequest = z.infer<typeof semanticApproveSchema>;
+type StartRequest = z.infer<typeof policyIndexStartSchema>;
+type EditRequest = z.infer<typeof policyIndexEditSchema>;
+type ApprovalRequest = z.infer<typeof policyIndexApproveSchema>;
 
 const active = ["QUEUED", "RUNNING"];
 const finished = ["APPROVED", "PENDING_AMENDMENT_MATCH", "EXCLUDED"];
 const statusConflict = () =>
   new HttpError(
     409,
-    "SEMANTIC_STATE_CHANGED",
+    "INDEX_STATE_CHANGED",
     "The document state changed. Reload to see the latest version.",
   );
 const invalidEdit = (message: string) =>
-  new HttpError(422, "SEMANTIC_INVALID_EDIT", message);
+  new HttpError(422, "INDEX_INVALID_EDIT", message);
 
-type LegacySpan = { blockId: string; page: number; start: number; end: number };
-
-export function semanticService(
+export function policyIndexService(
   auth: AuthRepository,
   db: Database,
   env: Env,
@@ -71,14 +68,14 @@ export function semanticService(
     documentId: string,
     workspaceId: string,
   ) {
-    return tx.segmentationRun.findFirst({
+    return tx.policyIndexRun.findFirst({
       where: {
         documentId,
         workspaceId,
         status: { not: "SUPERSEDED" },
         extraction: {
           status: { in: ["PUBLISHED", "ARCHIVED"] },
-          document: { status: { in: semanticSourceStatuses } },
+          document: { status: { in: indexSourceStatuses } },
         },
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -146,7 +143,7 @@ export function semanticService(
 
       return {
         document,
-        canStart: semanticSourceStatuses.includes(document.status),
+        canStart: indexSourceStatuses.includes(document.status),
         modelConfigured: Boolean(
           env.GEMINI_API_KEY && env.GEMINI_MODEL_SEGMENTATION,
         ),
@@ -156,7 +153,7 @@ export function semanticService(
         indexOutdated: Boolean(
           run &&
           (run.promptVersion !== promptVersion ||
-            run.unitVersion !== "page-ranges-v2"),
+            run.indexVersion !== indexVersion),
         ),
         run: run
           ? {
@@ -173,7 +170,7 @@ export function semanticService(
                 ? {
                     ...run.revision,
                     content: normalizeDraft(
-                      run.revision.content as unknown as Partial<ReviewDraft>,
+                      run.revision.content as unknown as Partial<PolicyIndexDraft>,
                       pageCount,
                     ),
                   }
@@ -187,7 +184,7 @@ export function semanticService(
       if (!env.GEMINI_API_KEY || !env.GEMINI_MODEL_SEGMENTATION) {
         throw new HttpError(
           503,
-          "SEMANTIC_NOT_CONFIGURED",
+          "INDEX_NOT_CONFIGURED",
           "Policy indexing requires a configured Gemini API key and model.",
         );
       }
@@ -196,7 +193,7 @@ export function semanticService(
       const classifierModel = env.GEMINI_MODEL_CLASSIFICATION ?? segmenterModel;
 
       const runId = await db.$transaction(async (tx) => {
-        if (!(await lockSemanticSource(tx, id, workspaceId)))
+        if (!(await lockIndexingSource(tx, id, workspaceId)))
           throw statusConflict();
 
         const activeExtraction = await tx.processingJob.findFirst({
@@ -211,7 +208,7 @@ export function semanticService(
         if (activeExtraction)
           throw new HttpError(
             409,
-            "SEMANTIC_STATE_CHANGED",
+            "INDEX_STATE_CHANGED",
             "Wait for PDF extraction to finish before indexing policies.",
           );
 
@@ -239,13 +236,17 @@ export function semanticService(
           const canReplace = request.reorganize
             ? !active.includes(previous.status)
             : request.documentType
-              ? ["AWAITING_REVIEW", "EXCLUDED", "CANCELLED", "FAILED", "APPROVED"].includes(
-                  previous.status,
-                )
+              ? [
+                  "AWAITING_REVIEW",
+                  "EXCLUDED",
+                  "CANCELLED",
+                  "FAILED",
+                  "APPROVED",
+                ].includes(previous.status)
               : ["FAILED", "CANCELLED"].includes(previous.status);
           if (!canReplace || request.previousRunId !== previous.id)
             throw statusConflict();
-          await tx.segmentationRun.update({
+          await tx.policyIndexRun.update({
             where: { id: previous.id },
             data: { status: "SUPERSEDED" },
           });
@@ -256,7 +257,7 @@ export function semanticService(
         )
           throw statusConflict();
 
-        const created = await tx.segmentationRun.create({
+        const created = await tx.policyIndexRun.create({
           data: {
             documentId: id,
             workspaceId,
@@ -264,25 +265,23 @@ export function semanticService(
             classifierModel,
             segmenterModel,
             promptVersion,
-            unitVersion: "page-ranges-v2",
+            indexVersion,
             consentedAt: new Date(),
             consentVersion,
-            correction:
-              request.documentType ??
-              (request.reorganize ? null : previous?.correction),
-            settings: {
+            correction: request.documentType ?? null,
+            settings: settingsSchema.parse({
               input: env.SEGMENTATION_MAX_INPUT_TOKENS,
               output: env.SEGMENTATION_MAX_OUTPUT_TOKENS,
               windows: env.SEGMENTATION_MAX_WINDOWS,
               repairs: env.SEGMENTATION_MAX_REPAIR_ATTEMPTS,
               sections: env.SEGMENTATION_MAX_SECTIONS,
-            },
+            }),
           },
         });
         await tx.processingJob.create({
           data: {
-            kind: "SEMANTIC",
-            semanticRunId: created.id,
+            kind: "POLICY_INDEX",
+            policyIndexRunId: created.id,
             documentId: id,
             workspaceId,
             maxAttempts: env.JOB_MAX_ATTEMPTS,
@@ -298,22 +297,17 @@ export function semanticService(
       const { workspaceId } = await source(userId, id);
       const now = new Date();
       await db.$transaction(async (tx) => {
-        if (!(await lockSemanticSource(tx, id, workspaceId)))
+        if (!(await lockIndexingSource(tx, id, workspaceId)))
           throw statusConflict();
         const run = await latest(tx, id, workspaceId);
-        if (
-          !run ||
-          run.id !== runId ||
-          !active.includes(run.status) ||
-          !run.job
-        )
+        if (!run || run.id !== runId || !active.includes(run.status))
           throw statusConflict();
-        await tx.segmentationRun.update({
+        await tx.policyIndexRun.update({
           where: { id: runId },
           data: { status: "CANCELLED" },
         });
         await tx.processingJob.update({
-          where: { id: run.job.id },
+          where: { policyIndexRunId: runId },
           data: {
             status: "CANCELLED",
             stage: "CANCELLED",
@@ -324,99 +318,6 @@ export function semanticService(
         });
       });
       dispatch();
-    },
-
-    async units(
-      userId: string,
-      id: string,
-      runId: string,
-      after: number,
-    ) {
-      const { document, run } = await review(userId, id);
-      if (run?.id !== runId || !run.revision) throw statusConflict();
-      const units = await db.semanticUnit.findMany({
-        where: {
-          runId,
-          workspaceId: document.workspaceId,
-          kind: { not: "margin" },
-          ordinal: { gt: after },
-        },
-        orderBy: { ordinal: "asc" },
-        take: 41,
-        select: {
-          ordinal: true,
-          kind: true,
-          text: true,
-          firstPage: true,
-          lastPage: true,
-          warnings: true,
-        },
-      });
-      return {
-        units: units.slice(0, 40),
-        next: units.length > 40 ? units[39].ordinal : null,
-      };
-    },
-
-    async evidence(userId: string, id: string, runId: string, ordinal: number) {
-      const { document, run } = await review(userId, id);
-      if (run?.id !== runId || !run.revision) throw statusConflict();
-      const unit = await db.semanticUnit.findUnique({
-        where: {
-          runId_workspaceId_ordinal: {
-            runId,
-            workspaceId: document.workspaceId,
-            ordinal,
-          },
-        },
-      });
-      if (!unit)
-        throw new HttpError(404, "UNIT_NOT_FOUND", "Source unit not found.");
-      const spans = unit.spans as unknown as LegacySpan[];
-      const blocks = await db.documentTextBlock.findMany({
-        where: {
-          id: { in: spans.map((span) => span.blockId) },
-          page: { extractionId: run.extractionId },
-        },
-        select: {
-          id: true,
-          items: true,
-          originalText: true,
-          page: { select: { pageNumber: true } },
-        },
-      });
-      const byId = new Map(blocks.map((block) => [block.id, block]));
-      const sources = spans.flatMap((span) => {
-        const block = byId.get(span.blockId);
-        if (
-          !block ||
-          block.page.pageNumber !== span.page ||
-          span.end > block.originalText.length ||
-          span.start >= span.end
-        )
-          return [];
-        const items = (Array.isArray(block.items)
-          ? block.items
-          : []) as unknown as SourceItem[];
-        return [
-          {
-            page: span.page,
-            blockId: block.id,
-            start: span.start,
-            end: span.end,
-            items: items.filter(
-              (item) => item.start < span.end && item.end > span.start,
-            ),
-          },
-        ];
-      });
-      if (sources.length !== spans.length) throw statusConflict();
-      return {
-        text: unit.text,
-        firstPage: unit.firstPage,
-        lastPage: unit.lastPage,
-        sources,
-      };
     },
 
     async edit(
@@ -435,7 +336,7 @@ export function semanticService(
       );
       const totalPages = digest.pageCount ?? pageCount ?? 1;
       const tocPages =
-        (current.revision.content as unknown as Partial<ReviewDraft>)
+        (current.revision.content as unknown as Partial<PolicyIndexDraft>)
           .tocPages ?? [];
       const tocSet = new Set(tocPages);
       const allHeadings = digest.headings
@@ -447,7 +348,7 @@ export function semanticService(
         }));
 
       return db.$transaction(async (tx) => {
-        if (!(await lockSemanticSource(tx, id, workspaceId)))
+        if (!(await lockIndexingSource(tx, id, workspaceId)))
           throw statusConflict();
         const { run, revision } = assertDraft(
           await latest(tx, id, workspaceId),
@@ -467,16 +368,20 @@ export function semanticService(
           );
         }
         const draft = editCategoryDraft(
-          revision.content as unknown as ReviewDraft,
+          revision.content as unknown as PolicyIndexDraft,
           request.edit,
           totalPages,
           allHeadings,
           settingsSchema.parse(run.settings).sections,
           invalidEdit,
         );
-        return tx.segmentationRevision.update({
+        return tx.policyIndexRevision.update({
           where: { id: revision.id },
-          data: { content: draft, version: { increment: 1 } },
+          data: {
+            content: draft as unknown as Prisma.InputJsonValue,
+            version: { increment: 1 },
+          },
+          select: { id: true, version: true, content: true, approvedAt: true },
         });
       });
     },
@@ -487,62 +392,58 @@ export function semanticService(
       runId: string,
       request: ApprovalRequest,
     ) {
-      const { workspaceId, pageCount: docPages } = await source(userId, id);
+      const { workspaceId, pageCount: docPageCount } = await source(userId, id);
+      const now = new Date();
       return db.$transaction(
         async (tx) => {
-          if (!(await lockSemanticSource(tx, id, workspaceId)))
+          if (!(await lockIndexingSource(tx, id, workspaceId)))
             throw statusConflict();
-          const previous = await latest(tx, id, workspaceId);
-          if (
-            previous?.id === runId &&
-            finished.includes(previous.status) &&
-            previous.revision?.approvedAt &&
-            previous.revision.version === request.version
-          ) {
-            return {
-              revisionId: previous.revision.id,
-              status: previous.status,
-            };
-          }
           const { run, revision } = assertDraft(
-            previous,
+            await latest(tx, id, workspaceId),
             runId,
             request.version,
           );
+          if (revision.collection || revision.amendment)
+            throw statusConflict();
           const type = run.decision;
-          if (!type || type === "UNCERTAIN")
-            throw invalidEdit("Confirm a document type before approval.");
-          const pageCount = Math.max(1, docPages ?? 1);
+          if (!type || type === "UNCERTAIN") throw statusConflict();
+          if (finished.includes(run.status)) throw statusConflict();
+
           const draft = normalizeDraft(
-            revision.content as unknown as Partial<ReviewDraft>,
-            pageCount,
+            revision.content as unknown as Partial<PolicyIndexDraft>,
+            docPageCount ?? 1,
           );
-          const now = new Date();
+          const pageCount = Math.max(1, draft.pageCount ?? docPageCount ?? 1);
           let status = "EXCLUDED";
 
           if (type === "POLICY_BUNDLE" || type === "STANDALONE_POLICY") {
             if (
-              !draft.sections.length ||
-              (type === "STANDALONE_POLICY" && draft.sections.length !== 1)
-            ) {
-              throw invalidEdit("A policy collection needs at least one category.");
-            }
-            for (const section of draft.sections) {
-              const ranges: PageRange[] = section.pageRanges;
+              !draft.categories.length ||
+              (type === "STANDALONE_POLICY" && draft.categories.length !== 1)
+            )
+              throw statusConflict();
+
+            for (const category of draft.categories) {
+              const ranges: PageRange[] = category.pageRanges;
               if (
                 !ranges.length ||
                 ranges.some(
-                  (r) => r.startPage < 1 || r.endPage > pageCount || r.startPage > r.endPage,
+                  (r) =>
+                    r.startPage < 1 ||
+                    r.endPage > pageCount ||
+                    r.startPage > r.endPage,
                 )
               ) {
                 throw invalidEdit(
-                  `Category "${section.title}" has invalid page boundaries.`,
+                  `Category "${category.title}" has invalid page boundaries.`,
                 );
               }
             }
-            const quality = run.quality as unknown as SemanticQuality;
+            const quality = run.quality as unknown as IndexingQuality;
             if (
-              (quality.missingText || quality.truncated || quality.uncertainOrder) &&
+              (quality.missingText ||
+                quality.truncated ||
+                quality.uncertainOrder) &&
               !request.acknowledgeUnresolved
             ) {
               throw invalidEdit(
@@ -558,20 +459,21 @@ export function semanticService(
                 description: draft.description,
               },
             });
-            await tx.policySection.createMany({
-              data: draft.sections.map((section, position) => ({
-                id: section.id,
+            await tx.policyCategory.createMany({
+              data: draft.categories.map((category, position) => ({
+                id: category.id,
                 collectionId: collection.id,
                 runId,
                 workspaceId,
                 position,
-                title: section.title,
-                canonicalTopic: section.canonicalTopic,
-                description: section.description,
-                startPage: section.startPage,
-                endPage: section.endPage,
-                pageRanges: section.pageRanges as unknown as Prisma.InputJsonValue,
-                headings: section.headings as unknown as Prisma.InputJsonValue,
+                title: category.title,
+                canonicalTopic: category.canonicalTopic,
+                description: category.description,
+                startPage: category.startPage,
+                endPage: category.endPage,
+                pageRanges:
+                  category.pageRanges as unknown as Prisma.InputJsonValue,
+                headings: category.headings as unknown as Prisma.InputJsonValue,
               })),
             });
             status = "APPROVED";
@@ -589,16 +491,16 @@ export function semanticService(
             status = "PENDING_AMENDMENT_MATCH";
           }
 
-          await tx.segmentationRevision.update({
+          await tx.policyIndexRevision.update({
             where: { id: revision.id },
             data: { approvedAt: now },
           });
-          await tx.segmentationRun.update({
+          await tx.policyIndexRun.update({
             where: { id: runId },
             data: { status },
           });
           await tx.processingJob.updateMany({
-            where: { semanticRunId: runId, status: "COMPLETED" },
+            where: { policyIndexRunId: runId, status: "COMPLETED" },
             data: { stage: status },
           });
           return { revisionId: revision.id, status };
@@ -629,7 +531,7 @@ export function semanticService(
             id: true,
             title: true,
             description: true,
-            sections: {
+            categories: {
               orderBy: [{ startPage: "asc" }, { position: "asc" }],
               select: {
                 id: true,
@@ -695,38 +597,41 @@ export function semanticService(
       ]);
 
       return {
-        collections: collections.map(({ id, title, description, sections, revision }) => {
-          const doc = revision.run.extraction.document;
-          const docPages = revision.run.extraction.pageCount ?? doc.pageCount ?? null;
-          return {
-            id,
-            title,
-            description,
-            documentId: revision.run.documentId,
-            documentName: doc.originalName,
-            pageCount: docPages,
-            sections: sections.map((s) => {
-              const rawRanges = Array.isArray(s.pageRanges)
-                ? (s.pageRanges as unknown as PageRange[])
-                : [];
-              const pageRanges = rawRanges.length
-                ? rawRanges
-                : [{ startPage: s.startPage, endPage: s.endPage }];
-              const headingsCount = Array.isArray(s.headings)
-                ? s.headings.length
-                : 0;
-              return {
-                id: s.id,
-                title: s.title,
-                description: s.description,
-                startPage: s.startPage,
-                endPage: s.endPage,
-                pageRanges,
-                headingsCount,
-              };
-            }),
-          };
-        }),
+        collections: collections.map(
+          ({ id, title, description, categories, revision }) => {
+            const doc = revision.run.extraction.document;
+            const docPages =
+              revision.run.extraction.pageCount ?? doc.pageCount ?? null;
+            return {
+              id,
+              title,
+              description,
+              documentId: revision.run.documentId,
+              documentName: doc.originalName,
+              pageCount: docPages,
+              categories: categories.map((cat) => {
+                const rawRanges = Array.isArray(cat.pageRanges)
+                  ? (cat.pageRanges as unknown as PageRange[])
+                  : [];
+                const pageRanges = rawRanges.length
+                  ? rawRanges
+                  : [{ startPage: cat.startPage, endPage: cat.endPage }];
+                const headingsCount = Array.isArray(cat.headings)
+                  ? cat.headings.length
+                  : 0;
+                return {
+                  id: cat.id,
+                  title: cat.title,
+                  description: cat.description,
+                  startPage: cat.startPage,
+                  endPage: cat.endPage,
+                  pageRanges,
+                  headingsCount,
+                };
+              }),
+            };
+          },
+        ),
         amendments: amendments.map(({ id, details, revision }) => ({
           id,
           documentId: revision.run.documentId,

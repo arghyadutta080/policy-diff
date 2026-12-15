@@ -11,21 +11,16 @@ export const documentTypes: Record<DocumentType, string> = {
 const labels: Record<string, string> = {
   QUEUE: "Queued for policy indexing",
   PREPARING_INPUT: "Scanning document pages",
-  SAVING_UNITS: "Indexing source passages",
   CLASSIFYING_DOCUMENT: "Classifying & checking TOC",
   DETECTING_INDEX: "Verifying TOC & page offsets",
   CATEGORIZING_POLICIES: "Grouping policy categories",
   BUILDING_PREVIEW: "Building page-bounded index",
-  ROUTING_DOCUMENT: "Choosing review workflow",
-  SEGMENTING: "Indexing policy sections",
-  RECONCILING: "Reconciling categories",
-  VALIDATING_SECTIONS: "Verifying page coverage",
   AWAITING_REVIEW: "Ready for review",
   APPROVED: "Indexed",
   PENDING_AMENDMENT_MATCH: "Pending amendment matching",
   EXCLUDED: "Kept as source document",
-  SEMANTIC_FAILED: "Indexing failed",
-  SEMANTIC_RETRY_WAIT: "Waiting to retry",
+  INDEX_FAILED: "Indexing failed",
+  INDEX_RETRY_WAIT: "Waiting to retry",
   CANCELLED: "Indexing cancelled",
 };
 
@@ -34,27 +29,27 @@ const TONES: Record<string, string> = {
   AWAITING_REVIEW: "bg-indigo-50 text-indigo-800 border-indigo-200",
   PENDING_AMENDMENT_MATCH: "bg-amber-50 text-amber-800 border-amber-200",
   EXCLUDED: "bg-slate-100 text-slate-700 border-slate-300",
-  SEMANTIC_FAILED: "bg-rose-50 text-rose-800 border-rose-200",
+  INDEX_FAILED: "bg-rose-50 text-rose-800 border-rose-200",
   FAILED: "bg-rose-50 text-rose-800 border-rose-200",
   CANCELLED: "bg-slate-100 text-slate-700 border-slate-300",
-  SEMANTIC_RETRY_WAIT: "bg-amber-50 text-amber-800 border-amber-200",
+  INDEX_RETRY_WAIT: "bg-amber-50 text-amber-800 border-amber-200",
 };
 
-export function semanticStage(stage: string) {
+export function policyIndexStage(stage: string) {
   return labels[stage] ?? labels.QUEUE;
 }
 
-export function semanticTone(stageOrStatus: string) {
+export function policyIndexTone(stageOrStatus: string) {
   return (
     TONES[stageOrStatus] ?? "bg-blue-50 text-blue-800 border-blue-200"
   );
 }
 
-export function isSemanticActive(status?: string | null) {
+export function isPolicyIndexActive(status?: string | null) {
   return status === "QUEUED" || status === "RUNNING";
 }
 
-export function semanticAction(status?: string | null) {
+export function policyIndexAction(status?: string | null) {
   switch (status) {
     case "QUEUED":
     case "RUNNING":

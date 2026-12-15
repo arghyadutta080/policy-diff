@@ -1,9 +1,9 @@
 import type { Database } from "@policydiff/database";
 import type {
   CategoryHeading,
+  IndexingQuality,
   OutlineItem,
   PageRange,
-  SemanticQuality,
 } from "@policydiff/contracts";
 
 export type PageDigest = {
@@ -24,7 +24,7 @@ export type HeadingCandidate = {
 
 export type DocumentDigest = {
   pageCount: number;
-  quality: SemanticQuality;
+  quality: IndexingQuality;
   outline: OutlineItem[];
   pages: PageDigest[];
   leadingPages: { pageNumber: number; lines: string[] }[];
@@ -66,7 +66,7 @@ export const normalizeText = (value: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-function collectQuality(warnings: string[], quality: SemanticQuality) {
+function collectQuality(warnings: string[], quality: IndexingQuality) {
   for (const warning of warnings) {
     quality.missingText ||= /little or no|scan|no extractable/i.test(warning);
     quality.missingGeometry ||= /geometry|coordinates/i.test(warning);
@@ -141,7 +141,7 @@ export async function loadDocumentDigest(
     blockType === "footer" ||
     (lineSpread.get(signatureOf(text))?.size ?? 0) >= marginThreshold;
 
-  const quality: SemanticQuality = {
+  const quality: IndexingQuality = {
     missingText: false,
     missingGeometry: false,
     truncated: false,
@@ -228,7 +228,7 @@ export async function loadDocumentDigest(
   }
 
   if (!pages.some((page) => page.text.trim().length > 0)) {
-    throw new Error("SEMANTIC_NO_TEXT");
+    throw new Error("INDEX_NO_TEXT");
   }
 
   const outline = Array.isArray(extraction.outline)

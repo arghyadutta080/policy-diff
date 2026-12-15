@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import type {
   CategoryHeading,
   DraftEdit,
+  IndexedCategory,
   PageRange,
-  ReviewDraft,
-  ReviewedSection,
+  PolicyIndexDraft,
 } from "@policydiff/contracts";
 
 export const ordered = (values: Iterable<number>) =>
@@ -16,7 +16,10 @@ export function mergePageRanges(
 ): PageRange[] {
   const normalized = ranges
     .map((range) => ({
-      startPage: Math.max(1, Math.min(range.startPage, maxPage ?? range.startPage)),
+      startPage: Math.max(
+        1,
+        Math.min(range.startPage, maxPage ?? range.startPage),
+      ),
       endPage: Math.max(1, Math.min(range.endPage, maxPage ?? range.endPage)),
     }))
     .filter((range) => range.startPage <= range.endPage)
@@ -36,7 +39,8 @@ export function mergePageRanges(
 
 export function rangeBounds(ranges: PageRange[]) {
   const merged = mergePageRanges(ranges);
-  if (!merged.length) return { startPage: 1, endPage: 1, pageRanges: [] as PageRange[] };
+  if (!merged.length)
+    return { startPage: 1, endPage: 1, pageRanges: [] as PageRange[] };
   return {
     startPage: merged[0].startPage,
     endPage: merged[merged.length - 1].endPage,
@@ -45,12 +49,12 @@ export function rangeBounds(ranges: PageRange[]) {
 }
 
 export function uncoveredPagesOf(
-  sections: Pick<ReviewedSection, "pageRanges">[],
+  categories: Pick<IndexedCategory, "pageRanges">[],
   pageCount: number,
 ): number[] {
   const covered = new Set<number>();
-  for (const section of sections) {
-    for (const range of section.pageRanges) {
+  for (const category of categories) {
+    for (const range of category.pageRanges) {
       for (let page = range.startPage; page <= range.endPage; page++) {
         covered.add(page);
       }
@@ -84,7 +88,7 @@ export function makeCategory(
   description = "",
   canonicalTopic = title,
   reviewReasons: string[] = [],
-): ReviewedSection {
+): IndexedCategory {
   const bounds = rangeBounds(pageRanges);
   return {
     id: randomUUID(),
@@ -95,43 +99,41 @@ export function makeCategory(
     endPage: bounds.endPage,
     pageRanges: bounds.pageRanges,
     headings: filterHeadingsForRanges(headings, bounds.pageRanges),
-    primary: [],
-    shared: [],
-    dependencies: [],
     reviewReasons,
   };
 }
 
-/**
- * Ensures older or partially hydrated draft JSON rows conform cleanly to page-range fields.
- */
 export function normalizeDraft(
-  raw: Partial<ReviewDraft>,
+  raw: Partial<PolicyIndexDraft>,
   fallbackPageCount: number,
-): ReviewDraft {
+): PolicyIndexDraft {
   const pageCount = Math.max(1, raw.pageCount ?? fallbackPageCount);
-  const sections: ReviewedSection[] = (raw.sections ?? []).map((section) => {
-    const rawRanges =
-      Array.isArray(section.pageRanges) && section.pageRanges.length
-        ? section.pageRanges
-        : section.startPage && section.endPage
-          ? [{ startPage: section.startPage, endPage: section.endPage }]
-          : [{ startPage: 1, endPage: pageCount }];
-    const bounds = rangeBounds(mergePageRanges(rawRanges, pageCount));
-    return {
-      ...section,
-      startPage: bounds.startPage,
-      endPage: bounds.endPage,
-      pageRanges: bounds.pageRanges.length
-        ? bounds.pageRanges
-        : [{ startPage: bounds.startPage, endPage: bounds.endPage }],
-      headings: Array.isArray(section.headings) ? section.headings : [],
-      primary: Array.isArray(section.primary) ? section.primary : [],
-      shared: Array.isArray(section.shared) ? section.shared : [],
-      dependencies: Array.isArray(section.dependencies) ? section.dependencies : [],
-      reviewReasons: Array.isArray(section.reviewReasons) ? section.reviewReasons : [],
-    };
-  });
+  const categories: IndexedCategory[] = (raw.categories ?? []).map(
+    (category) => {
+      const rawRanges =
+        Array.isArray(category.pageRanges) && category.pageRanges.length
+          ? category.pageRanges
+          : category.startPage && category.endPage
+            ? [{ startPage: category.startPage, endPage: category.endPage }]
+            : [{ startPage: 1, endPage: pageCount }];
+      const bounds = rangeBounds(mergePageRanges(rawRanges, pageCount));
+      return {
+        id: category.id,
+        title: category.title,
+        canonicalTopic: category.canonicalTopic,
+        description: category.description,
+        startPage: bounds.startPage,
+        endPage: bounds.endPage,
+        pageRanges: bounds.pageRanges.length
+          ? bounds.pageRanges
+          : [{ startPage: bounds.startPage, endPage: bounds.endPage }],
+        headings: Array.isArray(category.headings) ? category.headings : [],
+        reviewReasons: Array.isArray(category.reviewReasons)
+          ? category.reviewReasons
+          : [],
+      };
+    },
+  );
 
   return {
     title: raw.title ?? "Policy document",
@@ -140,19 +142,21 @@ export function normalizeDraft(
     pageCount,
     tocDetected: raw.tocDetected,
     tocPages: raw.tocPages,
-    sections,
-    unresolved: Array.isArray(raw.unresolved) ? raw.unresolved : [],
+    categories,
+    unassignedPages: Array.isArray(raw.unassignedPages)
+      ? raw.unassignedPages
+      : [],
   };
 }
 
 export function editCategoryDraft(
-  draft: ReviewDraft,
+  draft: PolicyIndexDraft,
   edit: DraftEdit,
   pageCount: number,
   allHeadings: CategoryHeading[],
   limit: number,
   invalidEdit: (message: string) => Error,
-): ReviewDraft {
+): PolicyIndexDraft {
   const next = normalizeDraft(draft, pageCount);
 
   if (edit.type === "collection") {
@@ -160,7 +164,7 @@ export function editCategoryDraft(
   }
 
   if (edit.type === "add") {
-    if (next.sections.length >= limit) {
+    if (next.categories.length >= limit) {
       throw invalidEdit("The category limit has been reached.");
     }
     if (edit.endPage > pageCount || edit.startPage > edit.endPage) {
@@ -171,30 +175,32 @@ export function editCategoryDraft(
       [{ startPage: edit.startPage, endPage: edit.endPage }],
       allHeadings,
     );
-    const sections = [...next.sections, created].sort(
+    const categories = [...next.categories, created].sort(
       (a, b) => a.startPage - b.startPage || a.endPage - b.endPage,
     );
     return {
       ...next,
-      sections,
-      unresolved: uncoveredPagesOf(sections, pageCount),
+      categories,
+      unassignedPages: uncoveredPagesOf(categories, pageCount),
     };
   }
 
-  const index = next.sections.findIndex((item) => item.id === edit.sectionId);
+  const index = next.categories.findIndex(
+    (item) => item.id === edit.categoryId,
+  );
   if (index === -1) throw invalidEdit("Policy category not found.");
-  const section = next.sections[index];
+  const category = next.categories[index];
 
   if (edit.type === "rename") {
     const pageRanges = edit.pageRanges
       ? mergePageRanges(edit.pageRanges, pageCount)
-      : section.pageRanges;
+      : category.pageRanges;
     if (!pageRanges.length) {
       throw invalidEdit(`Page bounds must sit within pages 1–${pageCount}.`);
     }
     const bounds = rangeBounds(pageRanges);
-    const updated: ReviewedSection = {
-      ...section,
+    const updated: IndexedCategory = {
+      ...category,
       title: edit.title,
       canonicalTopic: edit.topic,
       description: edit.description,
@@ -203,97 +209,102 @@ export function editCategoryDraft(
       pageRanges: bounds.pageRanges,
       headings: filterHeadingsForRanges(allHeadings, bounds.pageRanges),
     };
-    const sections = next.sections
+    const categories = next.categories
       .map((item, i) => (i === index ? updated : item))
       .sort((a, b) => a.startPage - b.startPage || a.endPage - b.endPage);
     return {
       ...next,
-      sections,
-      unresolved: uncoveredPagesOf(sections, pageCount),
+      categories,
+      unassignedPages: uncoveredPagesOf(categories, pageCount),
     };
   }
 
   if (edit.type === "remove") {
-    if (next.sections.length <= 1) {
+    if (next.categories.length <= 1) {
       throw invalidEdit("Keep at least one category in the policy collection.");
     }
-    const sections = next.sections.filter((item) => item.id !== section.id);
+    const categories = next.categories.filter(
+      (item) => item.id !== category.id,
+    );
     return {
       ...next,
-      sections,
-      unresolved: uncoveredPagesOf(sections, pageCount),
+      categories,
+      unassignedPages: uncoveredPagesOf(categories, pageCount),
     };
   }
 
   if (edit.type === "merge") {
-    const target = next.sections.find((item) => item.id === edit.targetId);
-    if (!target || target.id === section.id) {
+    const target = next.categories.find((item) => item.id === edit.targetId);
+    if (!target || target.id === category.id) {
       throw invalidEdit("Choose a different category to merge.");
     }
     const mergedRanges = mergePageRanges(
-      [...section.pageRanges, ...target.pageRanges],
+      [...category.pageRanges, ...target.pageRanges],
       pageCount,
     );
     const bounds = rangeBounds(mergedRanges);
-    const updated: ReviewedSection = {
-      ...section,
+    const updated: IndexedCategory = {
+      ...category,
       startPage: bounds.startPage,
       endPage: bounds.endPage,
       pageRanges: bounds.pageRanges,
       headings: filterHeadingsForRanges(allHeadings, bounds.pageRanges),
       reviewReasons: orderedStrings([
-        ...section.reviewReasons,
+        ...category.reviewReasons,
         ...target.reviewReasons,
       ]),
     };
-    const sections = next.sections
+    const categories = next.categories
       .filter((item) => item.id !== target.id)
-      .map((item) => (item.id === section.id ? updated : item))
+      .map((item) => (item.id === category.id ? updated : item))
       .sort((a, b) => a.startPage - b.startPage || a.endPage - b.endPage);
     return {
       ...next,
-      sections,
-      unresolved: uncoveredPagesOf(sections, pageCount),
+      categories,
+      unassignedPages: uncoveredPagesOf(categories, pageCount),
     };
   }
 
   if (edit.type === "split") {
-    if (next.sections.length >= limit) {
+    if (next.categories.length >= limit) {
       throw invalidEdit("The category limit has been reached.");
     }
     const before: PageRange[] = [];
     const after: PageRange[] = [];
-    for (const range of section.pageRanges) {
+    for (const range of category.pageRanges) {
       if (range.endPage < edit.splitPage) before.push(range);
       else if (range.startPage >= edit.splitPage) after.push(range);
       else {
-        before.push({ startPage: range.startPage, endPage: edit.splitPage - 1 });
+        before.push({
+          startPage: range.startPage,
+          endPage: edit.splitPage - 1,
+        });
         after.push({ startPage: edit.splitPage, endPage: range.endPage });
       }
     }
     if (!before.length || !after.length) {
       throw invalidEdit(
-        `Choose a split page strictly inside pages ${section.startPage + 1}–${section.endPage}.`,
+        `Choose a split page strictly inside pages ${category.startPage + 1}–${category.endPage}.`,
       );
     }
     const firstBounds = rangeBounds(before);
-    const first: ReviewedSection = {
-      ...section,
+    const first: IndexedCategory = {
+      ...category,
       startPage: firstBounds.startPage,
       endPage: firstBounds.endPage,
       pageRanges: firstBounds.pageRanges,
       headings: filterHeadingsForRanges(allHeadings, firstBounds.pageRanges),
     };
     const second = makeCategory(edit.title, after, allHeadings);
-    const sections = [
-      ...next.sections.filter((item) => item.id !== section.id),
+    const categories = [
+      ...next.categories.filter((item) => item.id !== category.id),
       first,
       second,
     ].sort((a, b) => a.startPage - b.startPage || a.endPage - b.endPage);
     return {
       ...next,
-      sections,
-      unresolved: uncoveredPagesOf(sections, pageCount),
+      categories,
+      unassignedPages: uncoveredPagesOf(categories, pageCount),
     };
   }
 

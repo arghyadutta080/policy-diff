@@ -130,7 +130,7 @@ export function filesService(
         claim: null,
       },
     });
-    await tx.segmentationRun.updateMany({
+    await tx.policyIndexRun.updateMany({
       where: { documentId, workspaceId, status: { in: ["QUEUED", "RUNNING"] } },
       data: { status: "CANCELLED" },
     });
@@ -531,15 +531,15 @@ export function filesService(
           extraction: {
             select: { document: { select: documentSelect } },
           },
-          semanticRun: {
+          policyIndexRun: {
             select: {
               extraction: { select: { document: { select: documentSelect } } },
             },
           },
         },
       });
-      return jobs.flatMap(({ extraction, semanticRun, ...job }) => {
-        const actual = extraction ?? semanticRun?.extraction;
+      return jobs.flatMap(({ extraction, policyIndexRun, ...job }) => {
+        const actual = extraction ?? policyIndexRun?.extraction;
         return actual ? [{ ...job, extraction: actual }] : [];
       });
     },
